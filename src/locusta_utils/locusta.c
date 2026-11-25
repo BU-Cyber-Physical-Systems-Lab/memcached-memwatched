@@ -24,9 +24,12 @@ static struct migration_dst *hw_dsts;
 static size_t hw_dsts_count = 0;
 /// The amount of logs to print
 static int verbose = 0;
-/// `1` if a migration request is being processed, `0` otherwise.
+/// true if a migration is in progress
 static volatile bool migration_in_progress =false;
+/// true after we migration_setup has returned
 static volatile bool setup_done = false;
+/// The signal mask for all the migration signals
+static sigset_t migration_signal_mask;
 
 /**@brief Select destination from migration destination address.
  * @param[in] engine The from which destinations are searched.
@@ -77,9 +80,10 @@ static inline int trigger_migration(struct migration_dst dst,
                                     enum migration_mode mode) {
   int dst_id = -1, res;
   size_t migration_size = 0;
-  bool expected_migration_status=false,desired_migration_status=true;
+  bool expected_migration_status=false,desired_migration_status=true,current_setup_val;
   union at_response response={0};
-  if (!setup_done) {
+  __atomic_load(&setup_done,&current_setup_val,__ATOMIC_SEQ_CST);
+  if (!current_setup_val) {
     fprintf(stderr, "ERROR: Migration triggered before setup completed!\n");
     return -1;
   }
@@ -282,7 +286,6 @@ int setup_migration(void *source, size_t offset, size_t size,
     fprintf(stderr, "ERROR: Attempting to setup migration handler twice!\n");
     return -1;
   }
-  sigset_t mask;
   if (MIGRATION_SIGNAL + migration_signals > SIGRTMAX -2 ) {
     fprintf(stderr, "ERROR: more migration signals (%d) than the ones between SIGRTMIN (%d) and SIGRTMAX (%d) (%d >+ %d)!\n",migration_signals,SIGRTMIN,SIGRTMAX,SIGRTMIN + migration_signals,SIGRTMAX);
     return -1;
@@ -296,7 +299,7 @@ int setup_migration(void *source, size_t offset, size_t size,
     return -1;
   }
   for (int i = 0; i < migration_signals; i++) {
-      res = sigaddset(&mask, MIGRATION_SIGNAL+i);
+      res = sigaddset(&migration_signal_mask, MIGRATION_SIGNAL+i);
   if (res < 0) {
     perror("ERROR: Cannot add migration signals to mask while setting up locusta signal "
            "handler\n");
@@ -304,7 +307,7 @@ int setup_migration(void *source, size_t offset, size_t size,
   }
   }
   struct sigaction locusta_action = {
-      .sa_mask = mask, .sa_sigaction = locusta_handler, .sa_flags = SA_SIGINFO};
+      .sa_mask = migration_signal_mask, .sa_sigaction = locusta_handler, .sa_flags = SA_SIGINFO};
   // get syn migration destinations
   res = migration_list_destinations(MIGRATION_ENGINE_SW, &sw_dsts,
                                     &sw_dsts_count);
@@ -384,31 +387,25 @@ int start_periodic_migration_tool(void) {
 
 void destroy_migration_handler(void) {
   int res;
-  sigset_t mask;
-  bool current_setup_val=false;
+  bool current_setup_val=false,waiting_for_migration;
   __atomic_load(&setup_done,&current_setup_val,__ATOMIC_SEQ_CST);
   if (!current_setup_val) {
-      fprintf(stderr,"WARN: attempting to dsaible migration handler when not setup\n");
+      fprintf(stderr,"ERROR: attempting to dsaible migration handler when not setup\n");
       return;
   }
+  current_setup_val = false;
+  if (verbose > 0) {
+      printf("DEBUG: Waiting for last mirgation request to end\n");
+  }
+  do {
+  __atomic_load(&migration_in_progress,&waiting_for_migration,__ATOMIC_SEQ_CST);
+  }while(migration_in_progress);
+  __atomic_store(&setup_done,&current_setup_val,__ATOMIC_SEQ_CST);
+  if (verbose > 0) {
+      printf("DEBUG: Disabled new migrations\n");
+  }
   unlink("/tmp/bmark_to_migrate");
-  res = sigemptyset(&mask);
-  if (res < 0) {
-    perror("ERROR: Cannot empty signal mask while removing up locusta signal "
-           "handler\n");
-  }
-  for (int i = 0;
-       i < DUMMY_SIGNALS + (SW_MODES * SW_DSTS) + (HW_MODES * HW_DSTS); i++) {
-    res = sigaddset(&mask, MIGRATION_SIGNAL + i);
-    if (res < 0) {
-      fprintf(stderr,
-              "ERROR: Cannot add %s to signal mask while removing up locusta "
-              "signal "
-              "handler, %s\n",
-              strsignal(MIGRATION_SIGNAL + i), strerror(errno));
-    }
-  }
-  res = sigprocmask(SIG_BLOCK, &mask, NULL);
+  res = sigprocmask(SIG_BLOCK, &migration_signal_mask, NULL);
   if (res < 0) {
     perror("ERROR: Cannot block migration signals while removing up locusta "
            "signal "

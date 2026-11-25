@@ -10,6 +10,8 @@ script_dir="$(
 	pwd -P
 )"
 
+
+
 ssh_target=$4
 experiment=$1
 nfs_data_dir=/data/$2/$experiment
@@ -21,9 +23,18 @@ destination=${rest%%-*}
 rest=${rest#*-}
 engine=${rest%%-*}
 mode=${rest#*-}
-exec_time=8
+job_time="0.152864"
 jobs=5
-args=("--graph=$nfs_exec_dir/mobilenet_quant_v1_224.tflite" "--num_runs=$jobs")
+args=("--graph=$nfs_exec_dir/mobilenet_quant_v1_224.tflite" "--num_runs=$jobs" "--num_threads=3")
+
+function on_exit(){
+        set +e
+       ssh "$ssh_target" killall -q periodic_migration benchmark_model
+        set -e
+}
+
+trap on_exit EXIT
+
 #args+=("--enable_op_profiling=true" "--op_profiling_output_mode=csv" "--op_profiling_output_file=$nfs_data_dir/op_profile.csv")
 echo "src:$source_location dst:$destination engine:$engine mode:$mode"
 case "$source_location" in
@@ -121,7 +132,6 @@ locusta)
 esac
 dst_signal_id=$(echo "$engine_id + ($dst_id * $dst_modes) + $mode_id" | bc)
 src_signal_id=$(echo "$engine_id + ($src_id * $dst_modes) + $mode_id" | bc)
-migration_delay=$(echo "scale=6; 1+($exec_time /$jobs)" | bc)
 mkdir -p "$dir"
 ssh "$ssh_target" mkdir -p "$nfs_data_dir"
 echo "Chosen migration signal dst:$dst_signal_id src:$src_signal_id"
@@ -132,20 +142,19 @@ if [[ ! "$engine" =~ ^baseline ]] && [[ "$engine" != "warmup" ]]; then
 		if [[ -r $host_output_file ]] && [[ $(wc -l <"$host_output_file") -ge "$jobs" ]]; then
 			continue
 		fi
-		migration_period=$(echo "scale=6; $exec_time /$jobs / $migrations_per_job" | bc)
-		echo "migation stats: period:${migration_period}s"
+		migration_period=$(echo "scale=6; $job_time / $migrations_per_job" | bc)
+		echo "migrations per job $migrations_per_job period:$migration_period"
 		echo "starting periodic migration"
-		ssh "$ssh_target" "$nfs_exec_dir"/periodic_migration \
+		ssh "$ssh_target" "$nfs_exec_dir"/../busybox-armv8l taskset 0x1 "$nfs_exec_dir"/periodic_migration \
 			-s "$dst_signal_id,$src_signal_id" \
-			-w -p "$migration_period" -f "$nfs_data_dir/migration_timestamp_migrations-${migrations_per_job}.log" &
-        echo "Periodic migration pid $(ssh "$ssh_target" pidof periodic_migration)"
+			-m -w -p "$migration_period" -f "$nfs_data_dir/migration_timestamp_migrations-${migrations_per_job}.log" &
+        periodic_migration_task=$!
+        echo "Periodic migration pid $(ssh "$ssh_target" pidof periodic_migration) ssh task pid $periodic_migration_task"
         sleep 1
         #shellcheck disable=2068
-		ssh "$ssh_target" "$nfs_exec_dir/benchmark_model ${args[*]} >$output_file"
-        echo "ensuring periodic_migration is dead"
-        set +e
-        killall -q periodic_migration
-        set -e
+		ssh "$ssh_target" "$nfs_exec_dir"/../busybox-armv8l taskset 0x1 "$nfs_exec_dir/benchmark_model ${args[*]} >$output_file"
+        echo "waiting for periodic_migration to terminate"
+        waitpid "$periodic_migration_task"
         sleep 1
 	done
 else
