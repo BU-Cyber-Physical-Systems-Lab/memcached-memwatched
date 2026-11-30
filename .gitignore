@@ -24,3 +24,8 @@ devenv.local.yaml
 
 # pre-commit
 .pre-commit-config.yaml
+*.pdf
+*.pt
+*.tflite
+__init.py__
+*.dill

@@ -192,18 +192,10 @@ index 4577c2afb2c..b5decc16dbb 100644
  )
  
 diff --git a/tensorflow/lite/tools/benchmark/benchmark_main.cc b/tensorflow/lite/tools/benchmark/benchmark_main.cc
-index 43b249080a2..579b4864c8a 100644
+index 43b249080a2..aa22d69f5ab 100644
 --- a/tensorflow/lite/tools/benchmark/benchmark_main.cc
 +++ b/tensorflow/lite/tools/benchmark/benchmark_main.cc
-@@ -18,17 +18,23 @@ limitations under the License.
- #include "tensorflow/lite/tools/benchmark/benchmark_tflite_model.h"
- #include "tensorflow/lite/tools/logging.h"
- 
-+extern "C" {
-+  #include "tensorflow/lite/locusta/locusta.h"
-+}
-+
- namespace tflite {
+@@ -22,13 +22,14 @@ namespace tflite {
  namespace benchmark {
  
  int Main(int argc, char** argv) {
@@ -216,13 +208,12 @@ index 43b249080a2..579b4864c8a 100644
 +    res= EXIT_FAILURE;
    }
 -  return EXIT_SUCCESS;
-+  destroy_migration_handler();
 +  return res;
  }
  }  // namespace benchmark
  }  // namespace tflite
 diff --git a/tensorflow/lite/tools/benchmark/benchmark_model.cc b/tensorflow/lite/tools/benchmark/benchmark_model.cc
-index 27dd3de3e3b..57046d1fa44 100644
+index 27dd3de3e3b..4f0abf581af 100644
 --- a/tensorflow/lite/tools/benchmark/benchmark_model.cc
 +++ b/tensorflow/lite/tools/benchmark/benchmark_model.cc
 @@ -31,6 +31,10 @@ limitations under the License.
@@ -248,16 +239,7 @@ index 27dd3de3e3b..57046d1fa44 100644
    TFLITE_LOG(INFO) << "Running benchmark for at least " << min_num_times
                     << " iterations and at least " << min_secs << " seconds but"
                     << " terminate if exceeding " << max_secs << " seconds.";
-@@ -236,6 +243,8 @@ StatWithPercentiles<int64_t> BenchmarkModel::Run(int min_num_times,
-   double manual_inter_run_gap = 1.0 / run_frequency;
-   // float doesn't have sufficient precision for storing this number
-   double next_run_finish_time = now_us * 1e-6 + manual_inter_run_gap;
-+
-+  start_periodic_migration_tool();
-   for (int run = 0; (run < min_num_times || now_us < min_finish_us) &&
-                     now_us <= max_finish_us;
-        run++) {
-@@ -254,6 +263,7 @@ StatWithPercentiles<int64_t> BenchmarkModel::Run(int min_num_times,
+@@ -254,6 +261,7 @@ StatWithPercentiles<int64_t> BenchmarkModel::Run(int min_num_times,
      }
  #endif
      run_stats.UpdateStat(run_duration_us);
@@ -265,7 +247,7 @@ index 27dd3de3e3b..57046d1fa44 100644
      if (run_frequency > 0) {
        inter_run_sleep_time =
            next_run_finish_time - profiling::time::NowMicros() * 1e-6;
-@@ -271,6 +281,7 @@ StatWithPercentiles<int64_t> BenchmarkModel::Run(int min_num_times,
+@@ -271,6 +279,7 @@ StatWithPercentiles<int64_t> BenchmarkModel::Run(int min_num_times,
  
    std::stringstream stream;
    run_stats.OutputToStream(&stream);
@@ -273,8 +255,22 @@ index 27dd3de3e3b..57046d1fa44 100644
    TFLITE_LOG(INFO) << stream.str() << std::endl;
  
    return run_stats;
+@@ -344,11 +353,13 @@ TfLiteStatus BenchmarkModel::Run() {
+     return status;
+   }
+ 
++  start_periodic_migration_tool();
+   StatWithPercentiles<int64_t> inference_time_us =
+       Run(params_.Get<int32_t>("num_runs"), params_.Get<float>("min_secs"),
+           params_.Get<float>("max_secs"), REGULAR, &status);
+   const auto overall_mem_usage =
+       profiling::memory::GetMemoryUsage() - start_mem_usage;
++  destroy_migration_handler();
+ 
+   float peak_mem_mb = profiling::memory::MemoryUsageMonitor::kInvalidMemUsageMB;
+   if (peak_memory_reporter != nullptr) {
 diff --git a/tensorflow/lite/tools/benchmark/benchmark_tflite_model.cc b/tensorflow/lite/tools/benchmark/benchmark_tflite_model.cc
-index 9384380ca60..c5ecc2f11e2 100644
+index 9384380ca60..52f1c2ceed2 100644
 --- a/tensorflow/lite/tools/benchmark/benchmark_tflite_model.cc
 +++ b/tensorflow/lite/tools/benchmark/benchmark_tflite_model.cc
 @@ -63,6 +63,8 @@ limitations under the License.
@@ -301,7 +297,7 @@ index 9384380ca60..c5ecc2f11e2 100644
  std::vector<Flag> BenchmarkTfLiteModel::GetFlags() {
    std::vector<Flag> flags = BenchmarkModel::GetFlags();
    std::vector<Flag> specific_flags = {
-+    CreateFlag<std::string>("fixed_arena_size", &params_, "Fixed memory arena heap size in MB"),
++    CreateFlag<std::string>("fixed_arena_size", &params_, "Fixed memory arena heap size in KB"),
 +      CreateFlag<std::string>("fixed_arena_start", &params_, "Fixed memory arena heap start"),
        CreateFlag<std::string>("graph", &params_, "graph file name"),
        CreateFlag<std::string>("input_layer", &params_, "input layer names"),
@@ -323,7 +319,7 @@ index 9384380ca60..c5ecc2f11e2 100644
 +    return kTfLiteError;
 +  }
 +  if(heap_size >0){
-+    heap_size= heap_size *1024 *1024; //convert from MB to bytes
++    heap_size= heap_size *1024; //convert from KB to bytes
 +    enable_fixed_arena(heap_size,heap_start);
 +  }
    TF_LITE_ENSURE_STATUS(LoadModel());

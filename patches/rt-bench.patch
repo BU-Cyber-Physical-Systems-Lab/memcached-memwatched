@@ -1,3 +1,14 @@
+diff --git a/generator/include/get_cpu_timestamp.h b/generator/include/get_cpu_timestamp.h
+index 12036f2..7c08043 100644
+--- a/generator/include/get_cpu_timestamp.h
++++ b/generator/include/get_cpu_timestamp.h
+@@ -23,4 +23,4 @@ unsigned long long get_rdtsc();
+  * @returns The timestamp or 0 in case of error.
+  */
+ long double get_timestamp();
+-#endif
++#endif
+\ No newline at end of file
 diff --git a/generator/include/logging.h b/generator/include/logging.h
 index 68b9b79..e20368c 100644
 --- a/generator/include/logging.h
