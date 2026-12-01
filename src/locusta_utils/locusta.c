@@ -107,10 +107,10 @@ select_dst_from_addr(enum migration_engine engine, size_t addr) {
  *  @param[in] mode The selected mode.
  *  @return 0 on success, -1 on failure.
  */
-static inline int trigger_migration(struct migration_dst dst,
-                                    enum migration_engine engine,
+static inline int trigger_migration(int dst_id, enum migration_engine engine,
                                     enum migration_mode mode) {
-    int dst_id = -1, res;
+    int res;
+    struct migration_dst *dst = NULL;
     size_t migration_size = 0;
     union at_response response = {0};
     if (migration_source == NULL) {
@@ -121,11 +121,42 @@ static inline int trigger_migration(struct migration_dst dst,
         fprintf(stderr, "ERROR: Invalid heap size page count!\n");
         return -1;
     }
-    dst_id = dst.id;
+    if (engine == MIGRATION_ENGINE_LOCUSTA) {
+        for (int i = 0; i < hw_dsts_count; i++) {
+            if (hw_dsts[i].id == dst_id) {
+                dst = hw_dsts+i;
+            }
+        }
+    }
+    if (engine == MIGRATION_ENGINE_SW) {
+        if (mode < MIGRATION_MODE_SYNC || mode > MIGRATION_MODE_ASYNC) {
+            fprintf(stderr, "ERROR: Unsupported mode %d for sw migration!\n",
+                    mode);
+            return -1;
+        }
+        for (int i = 0; i < sw_dsts_count; i++) {
+            if (sw_dsts[i].id == dst_id) {
+                dst = sw_dsts+i;
+            }
+        }
+    }
+    if (dst== NULL) {
+        fprintf(stderr,
+                "ERROR: Could not match any dst to engine %d and id %d!\n",
+                engine, dst_id);
+        return -1;
+    }
+    if (verbose > 0) {
+        fprintf(stderr,
+                "DEBUG: Starting migration to %s (id:%d, size: %zu pages, %zu "
+                "bytes) with engine %d and mode %d\n",
+                dst->name, dst->id, dst->size, dst->size / getpagesize(), engine,
+                mode);
+    }
     // adjust the migration size accordingly with the size of the destination
-    if (dst.size / getpagesize() > 0 &&
-        dst.size / getpagesize() < heap_size_pages) {
-        migration_size = (dst.size / getpagesize()) - 1;
+    if (dst->size / getpagesize() > 0 &&
+        dst->size / getpagesize() < heap_size_pages) {
+        migration_size = (dst->size / getpagesize()) - 1;
     } else {
         migration_size = heap_size_pages - 1;
     }
@@ -141,14 +172,15 @@ static inline int trigger_migration(struct migration_dst dst,
         }
     }
     if (verbose > 0) {
-        printf("DEBUG: heap size %lu destination size %lu chosen migration "
+        printf("DEBUG: heap size %lu bytes destination size %lu bytes chosen "
+               "migration "
                "size %lu\n",
-               heap_size_pages, dst.size / getpagesize(), migration_size);
+               heap_size_pages, dst->size / getpagesize(), migration_size);
         fprintf(stderr,
                 "DEBUG: migrating pages from %p to destination %d (start at "
                 "0x%lx) with "
                 "size %lu\n",
-                migration_source, dst_id, dst.start, migration_size);
+                migration_source, dst_id, dst->start, migration_size);
     }
     res = migrate_pages_to_dst(migration_source, migration_size, engine, dst_id,
                                mode);
@@ -175,20 +207,8 @@ static inline int trigger_migration(struct migration_dst dst,
  *  @param[in] ucontext userland context before signal, unused.
  */
 static void locusta_handler(int sig, siginfo_t *info, void *ucontext) {
-    // our migration ID is the displacement from the base migration signal
-    int signal_offset = sig - MIGRATION_SIGNAL;
-    // we calculate the number of signals for software and hardware migration
-    int sw_signals = SW_MODES * SW_DSTS;
-    int hw_signals = HW_MODES * HW_DSTS;
-    // number of modes compatible for the selected destinations
-    int selected_modes = 0;
-    // selecting the migration engine implicitly restricts the number of
-    // destinations available
-    struct migration_dst *selected_dsts = NULL, selected_dst;
-    size_t selected_dsts_len = 0;
-    enum migration_engine engine;
-    enum migration_mode mode;
-
+    union migration_signal_value signal_value;
+    signal_value.sival_ptr = info->si_value.sival_ptr;
     bool expected_migration_status = true, desired_migration_status = false;
     // https://gcc.gnu.org/onlinedocs/gcc/_005f_005fatomic-Builtins.html
     if (!__atomic_compare_exchange(&can_migrate, &expected_migration_status,
@@ -200,119 +220,36 @@ static void locusta_handler(int sig, siginfo_t *info, void *ucontext) {
         }
         return;
     }
-    // get list of destinations for migration (according to engine type)
-
-    // sw_signals + hw_signals is the last valid signal we can have for the
-    // migration
-    if (signal_offset > hw_signals + sw_signals) {
-        fprintf(stderr, "ERROR: migration signal %lu out of range\n",
-                heap_size_pages);
-        return;
-    }
     if (migration_id < MAX_LOGGED_MIGRATIONS) {
         start_migration_timestamp[migration_id] = get_timestamp();
         if (verbose > 0) {
-        fprintf(stderr, "logging migration!\n");
+            fprintf(stderr, "logging migration!\n");
         }
     } else {
         if (verbose > 0) {
             fprintf(stderr, "Cannot log migration!\n");
         }
     }
-    if (verbose > 0) {
-        fprintf(stderr, "DEBUG: signal offset is %d\n", signal_offset);
-    }
-    // 0 to DUMMY_SIGNALS -1 -> we fake the migration
-    if (signal_offset < DUMMY_SIGNALS) {
+    if (signal_value.payload.engine >= MIGRATION_ENGINE_SW &&
+        signal_value.payload.engine <= MIGRATION_ENGINE_LOCUSTA) {
         if (verbose > 0) {
-            fprintf(stderr, "DEBUG: selected DUMMY handler\n");
-        }
-    } else {
-        signal_offset -= DUMMY_SIGNALS;
-        // DUMMY_SIGNALS to sw_signals -1 -> software migration
-        if (signal_offset < sw_signals) {
-            selected_dsts = sw_dsts;
-            selected_dsts_len = sw_dsts_count;
-            selected_modes = SW_MODES;
-            engine = MIGRATION_ENGINE_SW;
-            switch (signal_offset % selected_modes) {
-            case 0:
-                if (verbose > 0) {
-                    fprintf(stderr, "DEBUG: selected SW SYNC migration\n");
-                }
-                mode = MIGRATION_MODE_SYNC;
-                break;
-            case 1:
-                if (verbose > 0) {
-                    fprintf(stderr,
-                            "DEBUG: selected SW SYNC LIGHT migration\n");
-                }
-                mode = MIGRATION_MODE_SYNC_LIGHT;
-                break;
-            case 2:
-                if (verbose > 0) {
-                    fprintf(stderr,
-                            "DEBUG: selected SW SYNC NO COPY migration\n");
-                }
-                mode = MIGRATION_MODE_SYNC_NO_COPY;
-                break;
-            case 3:
-                if (verbose > 0) {
-                    fprintf(stderr, "DEBUG: selected SW ASYNC migration\n");
-                }
-                mode = MIGRATION_MODE_ASYNC;
-                break;
-            default:
-                fprintf(
-                    stderr,
-                    "ERROR: %d is an invalid migration mode for SW engine!\n",
-                    signal_offset % selected_modes);
-                return;
-            }
-        } else {
-            signal_offset -= sw_signals;
-            // sw_signals to hw_signals -1 -> hardware migration
-            if (signal_offset < hw_signals) {
-                selected_modes = HW_MODES;
-                selected_dsts = hw_dsts;
-                selected_dsts_len = hw_dsts_count;
-                engine = MIGRATION_ENGINE_LOCUSTA;
-                switch (signal_offset % selected_modes) {
-                case 0:
-                    if (verbose > 0) {
-                        fprintf(stderr, "DEBUG: selected HW ASYNC migration\n");
-                    }
-                    mode = MIGRATION_MODE_ASYNC;
-                    break;
-                default:
-                    fprintf(stderr,
-                            "ERROR: %d is an invalid migration mode for "
-                            "Locusta engine!\n",
-                            signal_offset % selected_modes);
-                    return;
-                }
-            } else {
-                fprintf(stderr,
-                        "ERROR: Offset %d is out of range for migration!\n",
-                        sig - MIGRATION_SIGNAL);
-                return;
-            }
-        }
-        // now select the destination according to which engine and mode is
-        // encoded in the signal offset
-        if (signal_offset / selected_modes < selected_dsts_len) {
-            selected_dst = selected_dsts[signal_offset / selected_dsts_len];
-            if (verbose > 0) {
-                fprintf(stderr, "DEBUG: Selected destination %lu, %s id %d\n",
-                        signal_offset / selected_dsts_len, selected_dst.name,
-                        selected_dst.id);
-            }
-        } else {
             fprintf(stderr,
-                    "ERROR: Invalid migration destination for mode %d\n", mode);
-            return;
+                    "Triggering migration with dst: %hhu, engine %hhu and mode "
+                    "%hhu\n",
+                    signal_value.payload.dst_id, signal_value.payload.engine,
+                    signal_value.payload.mode);
         }
-    trigger_migration(selected_dst, engine, mode);
+        trigger_migration(signal_value.payload.dst_id,
+                          signal_value.payload.engine,
+                          signal_value.payload.mode);
+    } else {
+        if (verbose > 0) {
+            fprintf(stderr,
+                    "Migration with dst: %hhu, engine %hhu and mode %hhu "
+                    "considered DUMMY migration!\n",
+                    signal_value.payload.dst_id, signal_value.payload.engine,
+                    signal_value.payload.mode);
+        }
     }
     if (migration_id < MAX_LOGGED_MIGRATIONS) {
         end_migration_timestamp[migration_id] = get_timestamp();
@@ -322,12 +259,11 @@ static void locusta_handler(int sig, siginfo_t *info, void *ucontext) {
     __atomic_store(&can_migrate, &desired_migration_status, __ATOMIC_SEQ_CST);
 }
 
-static inline void print_destinations(struct migration_dst *dsts,
-                                      size_t count) {
+void print_destinations(struct migration_dst *dsts, size_t count) {
     int i;
     printf("Found %lu destinations: \n", count);
     for (i = 0; i < count; i++) {
-        printf("\t %d: %s, size: %ld start: 0x%lx\n", i, dsts[i].name,
+        printf("\t id %d: %s, size: %ld start: 0x%lx\n", dsts[i].id, dsts[i].name,
                dsts[i].size, dsts[i].start);
     }
 }
@@ -336,8 +272,6 @@ int setup_migration(void *source, size_t offset, size_t size,
                     int verbose_level) {
     int res = -1;
     bool current_setup_val = false;
-    int migration_signals =
-        DUMMY_SIGNALS + (SW_MODES * SW_DSTS) + (HW_MODES * HW_DSTS);
     verbose = verbose_level;
     if (verbose > 0) {
         fprintf(stderr,
@@ -350,35 +284,7 @@ int setup_migration(void *source, size_t offset, size_t size,
                 "ERROR: Attempting to setup migration handler twice!\n");
         return -1;
     }
-    if (MIGRATION_SIGNAL + migration_signals > SIGRTMAX - 2) {
-        fprintf(stderr,
-                "ERROR: more migration signals (%d) than the ones between "
-                "SIGRTMIN (%d) and SIGRTMAX (%d) (%d >+ %d)!\n",
-                migration_signals, SIGRTMIN, SIGRTMAX,
-                SIGRTMIN + migration_signals, SIGRTMAX);
-        return -1;
-    }
-    if (source == NULL) {
-        fprintf(stderr, "ERROR: NULL migration destination!\n");
-        return -1;
-    }
-    if (size == 0) {
-        fprintf(stderr, "ERROR: Invalid size for migration area!\n");
-        return -1;
-    }
-    for (int i = 0; i < migration_signals; i++) {
-        res = sigaddset(&migration_signal_mask, MIGRATION_SIGNAL + i);
-        if (res < 0) {
-            perror("ERROR: Cannot add migration signals to mask while setting "
-                   "up locusta signal "
-                   "handler\n");
-            return res;
-        }
-    }
-    struct sigaction locusta_action = {.sa_mask = migration_signal_mask,
-                                       .sa_sigaction = locusta_handler,
-                                       .sa_flags = SA_SIGINFO};
-    // get syn migration destinations
+    // get migration destinations
     res = migration_list_destinations(MIGRATION_ENGINE_SW, &sw_dsts,
                                       &sw_dsts_count);
     if (res < 0) {
@@ -402,15 +308,31 @@ int setup_migration(void *source, size_t offset, size_t size,
         print_destinations(hw_dsts, hw_dsts_count);
         fprintf(stderr, "DEBUG: Setting up migration signals\n");
     }
-    for (int i = 0; i < migration_signals; i++) {
-        res = sigaction(MIGRATION_SIGNAL + i, &locusta_action, NULL);
+    if (source == NULL) {
+        fprintf(stderr, "ERROR: NULL migration destination!\n");
+        return -1;
+    }
+    if (size == 0) {
+        fprintf(stderr, "ERROR: Invalid size for migration area!\n");
+        return -1;
+    }
+        res = sigaddset(&migration_signal_mask, MIGRATION_SIGNAL );
+        if (res < 0) {
+            perror("ERROR: Cannot add migration signal to mask while setting "
+                   "up locusta signal "
+                   "handler\n");
+            return res;
+        }
+    struct sigaction locusta_action = {.sa_mask = migration_signal_mask,
+                                       .sa_sigaction = locusta_handler,
+                                       .sa_flags = SA_SIGINFO};
+        res = sigaction(MIGRATION_SIGNAL , &locusta_action, NULL);
         if (res < 0) {
             fprintf(stderr,
                     "ERROR: Cannot setup locusta signal handler for signal %s, "
                     "%s\n",
-                    strsignal(MIGRATION_SIGNAL + i), strerror(errno));
+                    strsignal(MIGRATION_SIGNAL ), strerror(errno));
         }
-    }
     migration_source = source;
     heap_size_pages = size;
     migrations_file = fopen("/tmp/migrations_done.csv", "w+");
@@ -424,7 +346,7 @@ int setup_migration(void *source, size_t offset, size_t size,
             fprintf(stderr, "DEBUG: triggering premigration to 0x%lx\n",
                     premigration_dst->start);
         }
-        trigger_migration(*premigration_dst, MIGRATION_ENGINE_SW,
+        trigger_migration(premigration_dst->id, MIGRATION_ENGINE_SW,
                           MIGRATION_MODE_SYNC);
         if (verbose > 0) {
             fprintf(stderr, "DEBUG: premigration to 0x%lx done\n",

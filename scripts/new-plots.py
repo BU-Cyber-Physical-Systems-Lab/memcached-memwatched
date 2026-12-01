@@ -180,7 +180,7 @@ def plot_migration_timeline(
                     (bmark_data["application"] == app)
                     & (bmark_data["experiment"] == experiment)
                 ]
-                migrations_per_job = 0.3
+                migrations_per_job = 0.1
                 bar.text(
                     f"Working on {app}, {experiment} with {migrations_per_job} migrations per job"
                 )

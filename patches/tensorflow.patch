@@ -19,7 +19,7 @@ index ed2ea9af4bd..82ffe383a54 100644
  )
  
 diff --git a/tensorflow/lite/arena_planner.cc b/tensorflow/lite/arena_planner.cc
-index 4f21713e84d..87a0fd53730 100644
+index 4f21713e84d..28180ee63b3 100644
 --- a/tensorflow/lite/arena_planner.cc
 +++ b/tensorflow/lite/arena_planner.cc
 @@ -23,12 +23,30 @@ limitations under the License.
@@ -46,7 +46,7 @@ index 4f21713e84d..87a0fd53730 100644
 +  fixed_arena.base_pointer=(char*)mmap(NULL,fixed_arena.global_size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
 +    mlockall(MCL_CURRENT | MCL_FUTURE);
 +  printf("setting up migration handler\n");
-+  setup_migration(fixed_arena.base_pointer,fixed_arena.global_start_offset, fixed_arena.global_size/getpagesize(),0);
++  setup_migration(fixed_arena.base_pointer,fixed_arena.global_start_offset, fixed_arena.global_size/getpagesize(),1);
 +  printf("Migration handler ready\n");
 +}
 +

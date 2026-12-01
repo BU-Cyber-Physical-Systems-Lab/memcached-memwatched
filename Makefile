@@ -5,7 +5,7 @@
 # @version 0.1
 SHELL:= bash
 .SHELLFLAGS:= -eu -o pipefail -c
-.PHONY: memcached mutilate test periodic_migration dump_time server nfs clean setup all clean-rt-bench clean-memcached clean-mutilate clean-server clean-migration
+.PHONY: memcached mutilate test periodic_migration dump_time server nfs clean setup all clean-rt-bench clean-tflite clean-memcached clean-mutilate clean-server clean-migration tflite rt-bench-nfs rt-bench tflite-nfs clean-tflite
 
 BASE_FLDR=$(abspath $(lastword $(dir $(MAKEFILE_LIST))))
 PATCH_FLDR=$(BASE_FLDR)/patches
@@ -14,6 +14,7 @@ RTBENCH_SRC_FLDR=$(BASE_FLDR)/src/rt-bench
 RTBENCH_MIGRATION_DEPS=$(addprefix $(RTBENCH_SRC_FLDR)/, generator/src/dlmalloc/source/dlmalloc.c generator/src/memory_watcher.c generator/include/logging.h generator/include/memory_watcher.h generator/include/multithread.h generator/include/optional_features.h)
 LOCUSTA_SRC_FLDR=$(BASE_FLDR)/src/locusta_utils
 PAGE_MIGRATION_SRC_FLDR=$(BASE_FLDR)/src/page_migration
+AT_INTF_SRC_FLDR=$(BASE_FLDR)/src/at_intf
 TF_SRC_FLDR=$(BASE_FLDR)/src/tensorflow
 TF_LOCUSTA_SRC_FLDR=$(BASE_FLDR)/src/tensorflow/tensorflow/lite/locusta
 MEMCACHED_SRC_FLDR=$(BASE_FLDR)/src/memcached
@@ -47,13 +48,12 @@ $(TF_LOCUSTA_SRC_FLDR): $(TF_SRC_FLDR)/README.md
 	mkdir $(TF_LOCUSTA_SRC_FLDR)
 	ln $(PATCH_FLDR)/tflite/locusta/BUILD $(TF_LOCUSTA_SRC_FLDR)/BUILD
 	for file in $$(find $(LOCUSTA_SRC_FLDR) -iname '*.c' -or -iname '*.h'); do ln $$file $(TF_LOCUSTA_SRC_FLDR)/$$(basename $$file); done
-	for file in $$(find $(PAGE_MIGRATION_SRC_FLDR) -iname '*.c' -or -iname '*.h' -or -iname '*.a'); do ln $$file $(TF_LOCUSTA_SRC_FLDR)/$$(basename $$file); done
+	for file in $$(find $(AT_INTF_SRC_FLDR) -iname '*.c' -or -iname '*.h'); do ln $$file $(TF_LOCUSTA_SRC_FLDR)/$$(basename $$file); done
+	for file in $$(find $(PAGE_MIGRATION_SRC_FLDR) -iname '*.h' -or -iname '*.a'); do ln $$file $(TF_LOCUSTA_SRC_FLDR)/$$(basename $$file); done
 
-tflite: $(TF_SRC_FLDR)/bazel-bin/tensorflow/lite/tools/benchmark/benchmark_model
-
-$(TF_SRC_FLDR)/bazel-bin/tensorflow/lite/tools/benchmark/benchmark_model: $(TF_LOCUSTA_SRC_FLDR) $(TF_SRC_FLDR)/README.md $(shell find $(LOCUSTA_SRC_FLDR) -iname '*.c' -or -iname "*.h") $(shell find $(PAGE_MIGRATION_SRC_FLDR) -iname '*.c' -or -iname '*.h' -or -iname '*.a')
+tflite: $(TF_LOCUSTA_SRC_FLDR) $(TF_SRC_FLDR)/README.md $(shell find $(AT_INTF_FLDR) -iname '*.c' -or -iname "*.h") $(shell find $(LOCUSTA_SRC_FLDR) -iname '*.c' -or -iname "*.h") $(shell find $(PAGE_MIGRATION_SRC_FLDR) -iname '*.h' -or -iname '*.a')
 	-git -C $(PATCH_FLDR) apply $(PATCH_FLDR)/tensorflow.patch
-	cd $(TF_SRC_FLDR) && bazelisk build -c opt --config=monolithic --config=elinux_aarch64 //tensorflow/lite/tools/benchmark:benchmark_model
+	cd $(TF_SRC_FLDR) && bazelisk build -c opt  --config=monolithic --config=elinux_aarch64 //tensorflow/lite/tools/benchmark:benchmark_model
 	chmod +w $(TF_SRC_FLDR)/bazel-bin/tensorflow/lite/tools/benchmark/benchmark_model
 
 $(MEMCACHED_SRC_FLDR)/README.md:
@@ -61,7 +61,7 @@ $(MEMCACHED_SRC_FLDR)/README.md:
 
 rt-bench:
 	-git -C $(RTBENCH_SRC_FLDR) apply $(PATCH_FLDR)/rt-bench.patch
-	make -C $(RTBENCH_SRC_FLDR) compile-isolbench compile-image-filters #compile-vision
+	make -C $(RTBENCH_SRC_FLDR) compile-isolbench compile-image-filters compile-vision
 
 src/rt-bench/README.md:
 	git submodule update --recursive --init src/rt-bench
@@ -108,6 +108,7 @@ endif
 
 rt-bench-nfs: rt-bench test
 	mkdir -p $(NFS_TARGET_FLDR)/rtbench/canny $(NFS_TARGET_FLDR)/rtbench
+	for bench in disparity tracking mser stitch; do mkdir -p $(NFS_TARGET_FLDR)/rtbench/$$bench; cp $(RTBENCH_SRC_FLDR)/vision/benchmarks/$$bench/data/fullhd/{$$bench,*.bmp} $(NFS_TARGET_FLDR)/rtbench/$$bench/; done
 	cp $(RTBENCH_SRC_FLDR)/image-filters/canny $(NFS_TARGET_FLDR)/rtbench/canny/
 	cp $(RTBENCH_SRC_FLDR)/IsolBench/bandwidth $(NFS_TARGET_FLDR)/rtbench/bandwidth
 	cp $(RTBENCH_SRC_FLDR)/image-filters/inputs/{4k,fullhd,vga}.bmp $(NFS_TARGET_FLDR)/rtbench/canny/
@@ -158,6 +159,9 @@ clean-rt-bench:
 	git -C $(RTBENCH_SRC_FLDR)/generator/src/dlmalloc clean -fxd
 	git -C $(RTBENCH_SRC_FLDR) restore .
 	git -C $(RTBENCH_SRC_FLDR) clean -fxd
+
+clean-tflite:
+	cd $(TF_SRC_FLDR) && bazelisk clean
 
 clean-mutilate:
 	-scons -C $(MUTILATE_SRC_FLDR) -c clean

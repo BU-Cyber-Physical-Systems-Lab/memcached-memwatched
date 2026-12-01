@@ -137,32 +137,12 @@ for application in "${applications[@]}"; do
 	echo "starting experiment"
 	ssh "$ssh_target" mkdir -p "$nfs_data_dir/$application"
 	if [[ ! "$engine" =~ ^baseline ]] && [[ "$engine" != "warmup" ]]; then
-		echo "migrations every 3 jobs"
-		output_file="$nfs_data_dir/$application/${application}_migrations-0.3".csv
-		host_output_file="$dir/$application/${application}_migrations-0.3".csv
-		if [[ $(wc -l <"$host_output_file") -lt "$jobs" ]]; then
-            set -x
-			migration_period=$(echo "scale=6; 3*$job_time" | bc)
-			echo "starting periodic migration executable"
-			ssh "$ssh_target" "$nfs_exec_dir"/../busybox-armv8l taskset 0x1 "$nfs_exec_dir"/periodic_migration \
-				-s "$dst_signal_id,$src_signal_id" \
-				-m -w -p "$migration_period" &
-			periodic_migration_task=$!
-			echo "Periodic migration pid $(ssh "$ssh_target" pidof periodic_migration) ssh task pid $periodic_migration_task"
-			sleep 1
-			#shellcheck disable=SC2068
-			ssh "$ssh_target" "$nfs_exec_dir"/../busybox-armv8l taskset 0xe "$nfs_exec_dir"/"$application"/"$application" ${runtime_args[@]} "${application_args[$application]}" -o "$output_file"
-			echo "waiting for periodic_migration to terminate"
-			waitpid -e "$periodic_migration_task"
-			ssh "$ssh_target" cp /tmp/migrations_done.csv "$nfs_data_dir/$application/migration_timestamp_migrations-0.3.csv"
-			sleep 1
-            set +x
-		fi
 		for ((migrations_per_job = 1; migrations_per_job <= 10; migrations_per_job++)); do
-			output_file="$nfs_data_dir/$application/${application}_migrations-${migrations_per_job}".csv
-			host_output_file="$dir/$application/${application}_migrations-${migrations_per_job}".csv
-			migration_period=$(echo "scale=6; $job_time / $migrations_per_job" | bc)
-			echo "migrations per job $migrations_per_job period:$migration_period"
+            migrations=$(echo "scale=2; 1 / $migrations_per_job"| bc)
+			output_file="$nfs_data_dir/$application/${application}_migrations-${migrations}".csv
+			host_output_file="$dir/$application/${application}_migrations-${migrations}".csv
+			migration_period=$(echo "scale=6; $job_time / $migrations" | bc)
+			echo "migrations per job $migrations_per_job migrations: $migrations period:$migration_period"
 			if [[ $(wc -l <"$host_output_file") -ge "$jobs" ]]; then
 				continue
 			fi

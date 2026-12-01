@@ -24,11 +24,13 @@ mode=${rest#*-}
 job_time="0.13"
 declare -i jobs=5
 declare -a common_args=("--num_runs=$jobs" "--min_secs=-1" "--max_secs=300" "--num_threads=3")
-declare -a applications=("mobilenet")
+declare -a applications=("mobilenet" "yolo11n_int8")
 declare -A application_args
 declare -A watcher_args
 application_args[mobilenet]="--graph=$nfs_exec_dir/mobilenet_quant_v1_224.tflite"
 watcher_args[mobilenet]="--fixed_arena_size=512"
+application_args[yolo11n_int8]="--graph=$nfs_exec_dir/yolo11n_int8.tflite"
+watcher_args[yolo11n_int8]="--fixed_arena_size=25600"
 
 function on_exit() {
 	set +e
@@ -137,57 +139,16 @@ for application in "${applications[@]}"; do
 	ssh "$ssh_target" mkdir -p "$nfs_data_dir/$application"
 	echo "Chosen migration signal dst:$dst_signal_id src:$src_signal_id"
 	if [[ ! "$engine" =~ ^baseline ]] && [[ "$engine" != "warmup" ]]; then
-		echo "1 migrations over 10 jobs"
-		migrations_per_job="0.1"
-		output_file="$nfs_data_dir/$application/benchmark_model_migrations-${migrations_per_job}.log"
-		host_output_file="$dir/$application/benchmark_model_migrations-${migrations_per_job}.log"
-		migration_period=$(echo "scale=6; 10*$job_time" | bc)
-		if [[ $(wc -l < "$host_output_file") -lt "31"  ]]; then
-			echo "migrations per job $migrations_per_job period:$migration_period"
-			echo "starting periodic migration"
-			ssh "$ssh_target" "$nfs_exec_dir"/../busybox-armv8l taskset 0x1 "$nfs_exec_dir"/periodic_migration \
-				-s "$dst_signal_id,$src_signal_id" \
-				-m -w -p "$migration_period" &
-			periodic_migration_task=$!
-			echo "Periodic migration pid $(ssh "$ssh_target" pidof periodic_migration) ssh task pid $periodic_migration_task"
-			sleep 1
-			#shellcheck disable=2068
-			ssh "$ssh_target" "$nfs_exec_dir"/../busybox-armv8l taskset 0xe "$nfs_exec_dir/benchmark_model ${runtime_args[*]} ${application_args[$application]} >$output_file"
-			echo "waiting for periodic_migration to terminate"
-			waitpid -e "$periodic_migration_task"
-			ssh "$ssh_target" cp /tmp/migrations_done.csv "$nfs_data_dir/$application/migration_timestamp_migrations-${migrations_per_job}.csv"
-			sleep 1
-		fi
-		echo "1 migrations over 3 jobs"
-		migrations_per_job="0.3"
-		output_file="$nfs_data_dir/$application/benchmark_model_migrations-${migrations_per_job}.log"
-		host_output_file="$dir/$application/benchmark_model_migrations-${migrations_per_job}.log"
-		migration_period=$(echo "scale=6; 3*$job_time" | bc)
-		if [[ $(wc -l < "$host_output_file") -lt "31"  ]]; then
-			echo "migrations per job $migrations_per_job period:$migration_period"
-			echo "starting periodic migration"
-			ssh "$ssh_target" "$nfs_exec_dir"/../busybox-armv8l taskset 0x1 "$nfs_exec_dir"/periodic_migration \
-				-s "$dst_signal_id,$src_signal_id" \
-				-m -w -p "$migration_period" &
-			periodic_migration_task=$!
-			echo "Periodic migration pid $(ssh "$ssh_target" pidof periodic_migration) ssh task pid $periodic_migration_task"
-			sleep 1
-			#shellcheck disable=2068
-			ssh "$ssh_target" "$nfs_exec_dir"/../busybox-armv8l taskset 0xe "$nfs_exec_dir/benchmark_model ${runtime_args[*]} ${application_args[$application]} >$output_file"
-			echo "waiting for periodic_migration to terminate"
-			waitpid -e "$periodic_migration_task"
-			ssh "$ssh_target" cp /tmp/migrations_done.csv "$nfs_data_dir/$application/migration_timestamp_migrations-${migrations_per_job}.csv"
-			sleep 1
-		fi
 		for ((migrations_per_job = 1; migrations_per_job <= 10; migrations_per_job++)); do
-			output_file="$nfs_data_dir/$application/benchmark_model_migrations-${migrations_per_job}.log"
-			host_output_file="$dir/$application/benchmark_model_migrations-${migrations_per_job}.log"
+            migrations=$(echo "scale=2; 1 / $migrations_per_job"| bc)
+			output_file="$nfs_data_dir/$application/benchmark_model_migrations-${migrations}.log"
+			host_output_file="$dir/$application/benchmark_model_migrations-${migrations}.log"
 			if [[ $(wc -l < "$host_output_file") -ge "31" ]]; then
 				echo "SKIP $output_file"
 				continue
 			fi
-			migration_period=$(echo "scale=6; $job_time / $migrations_per_job" | bc)
-			echo "migrations per job $migrations_per_job period:$migration_period"
+			migration_period=$(echo "scale=6; $job_time / $migrations" | bc)
+			echo "migrations per job $migrations_per_job migrations $migrations period:$migration_period"
 			echo "starting periodic migration"
 			ssh "$ssh_target" "$nfs_exec_dir"/../busybox-armv8l taskset 0x1 "$nfs_exec_dir"/periodic_migration \
 				-s "$dst_signal_id,$src_signal_id" \

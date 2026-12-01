@@ -2,21 +2,25 @@
 #define LOCUSTA_H_
 #include <stddef.h>
 #include <stdint.h>
+#include "page_migration_lib.h"
 
 /// The base signal to use for migration
 #define MIGRATION_SIGNAL SIGRTMIN
 /// Signal for restarting the periodic_migration process
 #define RESTART_SIGNAL SIGRTMAX
-/// Number of dummy signals
-#define DUMMY_SIGNALS 1
-/// Max number of software migration destinations
-#define SW_DSTS 4
-/// Max number of software modes
-#define SW_MODES 4
-/// Max number of hardware migration destinations
-#define HW_DSTS 3
-/// Max number of hardware modes
-#define HW_MODES 1
+
+/// The signal integer payload split into the fieds it encodes
+struct migration_signal_payload {
+  uint8_t engine, ///< one of enum migration_modes. Default to dummy is there is no match with the enum values
+      mode, /// Ignored by DUMMY and HW, one of enum migration_modes if SW
+      dst_id; /// Ignored by DUMMY, one of the destination ids otherwise
+};
+
+/// A union that encodes the payload of a migration signal
+union migration_signal_value {
+    void *sival_ptr; /// The raw value, expressed as a pointer.
+    struct migration_signal_payload payload; /// The decoded fields.
+};
 
 /** @brief installs a signal handler to trigger a heap migration.
  *  @param[in] source The source address for memory to migrate.
@@ -36,5 +40,12 @@ void destroy_migration_handler(void);
 /// Sync with the periodic migration tool, ensuring migrations start after setup
 /// is done (requires periodic_migration to start before benchmark with -w flag)
 int start_periodic_migration_tool(void);
+
+/* @brief Print migrations desitnations
+ * @param[in] The array with the migration_dst structs
+ * @param[in] The size of the dsts array
+ */
+void print_destinations(struct migration_dst *dsts,
+                                      size_t count);
 
 #endif // LOCUSTA_H_

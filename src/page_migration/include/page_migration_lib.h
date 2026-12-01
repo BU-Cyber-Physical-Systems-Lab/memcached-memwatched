@@ -3,13 +3,15 @@
 
 #include <unistd.h>
 
+#define PAGE_MIGRATION_POOL_NAME_MAX_SIZE 128
+
 enum migration_engine {
     MIGRATION_ENGINE_SW = 0,
     MIGRATION_ENGINE_LOCUSTA = 1
 };
 
 struct migration_dst {
-    const char *name;
+    char name[PAGE_MIGRATION_POOL_NAME_MAX_SIZE];
     enum migration_engine engine;
     int id;
     size_t size;
@@ -42,6 +44,17 @@ int migration_list_destinations(enum migration_engine engine, struct migration_d
  * @return 0 on success, or a negative error code on failure.
  */
 int migrate_pages_to_dst(void *base_addr, size_t page_count, enum migration_engine engine, int dst_id, enum migration_mode mode);
+
+/**
+ * @brief Migrate a memory region to the specified destination using the specified migration engine and mode.
+ * @param src Pointer to the source memory region to migrate.
+ * @param src_size Size of the source memory region in bytes.
+ * @param engine The migration engine to use for the migration.
+ * @param dst_id The ID of the destination to migrate the memory region to.
+ * @param mode The migration mode to use for the migration.
+ * @return 0 on success, or a negative error code on failure.
+ */
+int migrate_to(void *src, size_t src_size, enum migration_engine engine, int dst_id, enum migration_mode mode);
 
 /**
  * @brief Perform any necessary cleanup when the migration library is unloaded, the program exits or the migrated pages are freed.
