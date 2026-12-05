@@ -1,6 +1,8 @@
+#define _GNU_SOURCE
 #include "locusta.h"
 #include "at_intf_user.h"
 #include "page_migration_lib.h"
+#include "segfault_handler.h"
 #include <errno.h>
 #include <inttypes.h>
 #include <signal.h>
@@ -29,8 +31,6 @@ static int verbose = 0;
 static volatile bool can_migrate = false;
 /// true if migration setup was done
 static bool migration_setup = false;
-/// true if we enabled the periodic_migration executable
-static bool periodic_migration_enabled = false;
 /// The signal mask for all the migration signals
 static sigset_t migration_signal_mask;
 
@@ -124,7 +124,7 @@ static inline int trigger_migration(int dst_id, enum migration_engine engine,
     if (engine == MIGRATION_ENGINE_LOCUSTA) {
         for (int i = 0; i < hw_dsts_count; i++) {
             if (hw_dsts[i].id == dst_id) {
-                dst = hw_dsts+i;
+                dst = hw_dsts + i;
             }
         }
     }
@@ -136,11 +136,11 @@ static inline int trigger_migration(int dst_id, enum migration_engine engine,
         }
         for (int i = 0; i < sw_dsts_count; i++) {
             if (sw_dsts[i].id == dst_id) {
-                dst = sw_dsts+i;
+                dst = sw_dsts + i;
             }
         }
     }
-    if (dst== NULL) {
+    if (dst == NULL) {
         fprintf(stderr,
                 "ERROR: Could not match any dst to engine %d and id %d!\n",
                 engine, dst_id);
@@ -148,10 +148,10 @@ static inline int trigger_migration(int dst_id, enum migration_engine engine,
     }
     if (verbose > 0) {
         fprintf(stderr,
-                "DEBUG: Starting migration to %s (id:%d, size: %zu pages, %zu "
-                "bytes) with engine %d and mode %d\n",
-                dst->name, dst->id, dst->size, dst->size / getpagesize(), engine,
-                mode);
+                "DEBUG: Starting migration to %s (id:%d, size: %zu bytes, %zu "
+                "pages) with engine %d and mode %d\n",
+                dst->name, dst->id, dst->size, dst->size / getpagesize(),
+                engine, mode);
     }
     // adjust the migration size accordingly with the size of the destination
     if (dst->size / getpagesize() > 0 &&
@@ -182,8 +182,14 @@ static inline int trigger_migration(int dst_id, enum migration_engine engine,
                 "size %lu\n",
                 migration_source, dst_id, dst->start, migration_size);
     }
+    long double start = get_timestamp(), end;
     res = migrate_pages_to_dst(migration_source, migration_size, engine, dst_id,
                                mode);
+
+    end = get_timestamp();
+    if (verbose > 0) {
+        printf("INFO: Migration call took:%Lfs\n", end - start);
+    }
     if (verbose > 0) {
         at_intf_translate((uint64_t)migration_source, 0, &response);
         if (response.success.f == 0) {
@@ -253,6 +259,14 @@ static void locusta_handler(int sig, siginfo_t *info, void *ucontext) {
     }
     if (migration_id < MAX_LOGGED_MIGRATIONS) {
         end_migration_timestamp[migration_id] = get_timestamp();
+        if (verbose > 0) {
+            printf("INFO: Migration start timestamp:%Lf, end timestamp:%Lf, "
+                   "duration %Lfs\n",
+                   start_migration_timestamp[migration_id],
+                   end_migration_timestamp[migration_id],
+                   end_migration_timestamp[migration_id] -
+                       start_migration_timestamp[migration_id]);
+        }
         migration_id++;
     }
     desired_migration_status = true;
@@ -263,9 +277,13 @@ void print_destinations(struct migration_dst *dsts, size_t count) {
     int i;
     printf("Found %lu destinations: \n", count);
     for (i = 0; i < count; i++) {
-        printf("\t id %d: %s, size: %ld start: 0x%lx\n", dsts[i].id, dsts[i].name,
-               dsts[i].size, dsts[i].start);
+        printf("\t id: %d, name: %s, size: %ld, start: 0x%lx\n", dsts[i].id,
+               dsts[i].name, dsts[i].size, dsts[i].start);
     }
+}
+
+void on_exit_migration_cleanup(int intarg, void *voidarg) {
+    destroy_migration_handler();
 }
 
 int setup_migration(void *source, size_t offset, size_t size,
@@ -284,6 +302,7 @@ int setup_migration(void *source, size_t offset, size_t size,
                 "ERROR: Attempting to setup migration handler twice!\n");
         return -1;
     }
+    install_segfault_handler();
     // get migration destinations
     res = migration_list_destinations(MIGRATION_ENGINE_SW, &sw_dsts,
                                       &sw_dsts_count);
@@ -316,23 +335,23 @@ int setup_migration(void *source, size_t offset, size_t size,
         fprintf(stderr, "ERROR: Invalid size for migration area!\n");
         return -1;
     }
-        res = sigaddset(&migration_signal_mask, MIGRATION_SIGNAL );
-        if (res < 0) {
-            perror("ERROR: Cannot add migration signal to mask while setting "
-                   "up locusta signal "
-                   "handler\n");
-            return res;
-        }
+    res = sigaddset(&migration_signal_mask, MIGRATION_SIGNAL);
+    if (res < 0) {
+        perror("ERROR: Cannot add migration signal to mask while setting "
+               "up locusta signal "
+               "handler\n");
+        return res;
+    }
     struct sigaction locusta_action = {.sa_mask = migration_signal_mask,
                                        .sa_sigaction = locusta_handler,
                                        .sa_flags = SA_SIGINFO};
-        res = sigaction(MIGRATION_SIGNAL , &locusta_action, NULL);
-        if (res < 0) {
-            fprintf(stderr,
-                    "ERROR: Cannot setup locusta signal handler for signal %s, "
-                    "%s\n",
-                    strsignal(MIGRATION_SIGNAL ), strerror(errno));
-        }
+    res = sigaction(MIGRATION_SIGNAL, &locusta_action, NULL);
+    if (res < 0) {
+        fprintf(stderr,
+                "ERROR: Cannot setup locusta signal handler for signal %s, "
+                "%s\n",
+                strsignal(MIGRATION_SIGNAL), strerror(errno));
+    }
     migration_source = source;
     heap_size_pages = size;
     migrations_file = fopen("/tmp/migrations_done.csv", "w+");
@@ -340,8 +359,7 @@ int setup_migration(void *source, size_t offset, size_t size,
             "start_timestamp (s),end_timestamp (s),duration (s)\n");
     if (offset > 0) {
         struct migration_dst *premigration_dst =
-            // select_dst_from_addr(MIGRATION_ENGINE_SW, offset);
-            sw_dsts;
+            select_dst_from_addr(MIGRATION_ENGINE_SW, offset);
         if (verbose > 0) {
             fprintf(stderr, "DEBUG: triggering premigration to 0x%lx\n",
                     premigration_dst->start);
@@ -353,19 +371,28 @@ int setup_migration(void *source, size_t offset, size_t size,
                     premigration_dst->start);
         }
     }
+    res = on_exit(on_exit_migration_cleanup, NULL);
+    if (res < 0) {
+        fprintf(stderr, "ERROR: Cannot register migiration cleanup on exit");
+        return -1;
+    }
     current_setup_val = true;
     __atomic_store(&can_migrate, &current_setup_val, __ATOMIC_SEQ_CST);
+    __atomic_store(&migration_setup, &current_setup_val, __ATOMIC_SEQ_CST);
     if (verbose > 0) {
         fprintf(stderr, "DEBUG: migration setup done\n");
     }
-    migration_setup = true;
     return 0;
 }
 
 int start_periodic_migration_tool(void) {
     int res = 0;
     pid_t tool_pid = 0;
-    if (!migration_setup || periodic_migration_enabled) {
+    bool current_setup_val;
+    __atomic_load(&migration_setup, &current_setup_val, __ATOMIC_SEQ_CST);
+    if (!current_setup_val) {
+        fprintf(stderr, "Skipping start of periodic migration, "
+                        "handler was not setup\n");
         return 0;
     }
     FILE *tool_pid_file = fopen("/tmp/periodic_migration", "r");
@@ -387,7 +414,6 @@ int start_periodic_migration_tool(void) {
            "PID: %d\n",
            RESTART_SIGNAL, tool_pid);
     res = kill(tool_pid, RESTART_SIGNAL);
-    periodic_migration_enabled = true;
     return res;
 }
 
@@ -395,8 +421,13 @@ void destroy_migration_handler(void) {
     int res;
     bool expected_setup_status = true, desired_setup_status = false,
          waiting_for_migration;
-    if (!migration_setup) {
+    if (!__atomic_compare_exchange(&migration_setup, &expected_setup_status,
+                                   &desired_setup_status, false,
+                                   __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
         return;
+    }
+    if (verbose > 0) {
+        fprintf(stderr, "DEBUG: Disabling migration handler\n");
     }
     res = sigprocmask(SIG_BLOCK, &migration_signal_mask, NULL);
     if (res < 0) {
@@ -417,9 +448,15 @@ void destroy_migration_handler(void) {
         fprintf(stderr, "DEBUG: Disabled new migrations\n");
     }
     migration_cleanup();
+    sleep(1);
+    if (verbose > 0) {
+        fprintf(stderr, "DEBUG: Done migration cleanup\n");
+    }
     unlink("/tmp/bmark_to_migrate");
     if (migrations_file != NULL) {
-        printf("DEBUG: Saving migration timestamps to file\n");
+        if (verbose > 0) {
+            printf("DEBUG: Saving migration timestamps to file\n");
+        }
         for (int i = 0; i < migration_id; i++) {
             fprintf(migrations_file, "%Lf,%Lf,%Lf\n",
                     start_migration_timestamp[i], end_migration_timestamp[i],

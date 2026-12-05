@@ -49,12 +49,12 @@ static inline void help(char *name) {
            "initial delay] [-v verbose] [-w wait for benchmark] [-m get time "
            "from CLOCK_MONOTONIC]\n",
            name);
-    printf("NOTE: -s 0 encodes a dummy migration\n");
-    printf("HW destinations for migration:\n");
-    print_destinations(hw_dsts, hw_dsts_count);
+    printf("NOTE: -s 255 encodes a dummy migration\n");
     printf("SW destinations for migration:\n");
     print_destinations(sw_dsts, sw_dsts_count);
-    printf("SW migration mode:\n");
+    printf("HW destinations for migration:\n");
+    print_destinations(hw_dsts, hw_dsts_count);
+    printf("SW migration modes:\n");
     printf("%d: MIGRATION_MODE_SYNC\n", MIGRATION_MODE_SYNC);
     printf("%d: MIGRATION_MODE_SYNC_LIGHT\n", MIGRATION_MODE_SYNC_LIGHT);
     printf("%d: MIGRATION_MODE_SYNC_NO_COPY\n", MIGRATION_MODE_SYNC_NO_COPY);

@@ -25,6 +25,10 @@ enum migration_mode {
     MIGRATION_MODE_ASYNC = 3
 };
 
+const char *migration_get_engine_name(enum migration_engine engine);
+
+int migration_list_engines(enum migration_engine **engine_list, size_t *engine_count);
+
 /**
  * @brief List available migration destinations for the specified migration engine.
  * @param engine The migration engine to query.

@@ -15,6 +15,7 @@ RTBENCH_MIGRATION_DEPS=$(addprefix $(RTBENCH_SRC_FLDR)/, generator/src/dlmalloc/
 LOCUSTA_SRC_FLDR=$(BASE_FLDR)/src/locusta_utils
 PAGE_MIGRATION_SRC_FLDR=$(BASE_FLDR)/src/page_migration
 AT_INTF_SRC_FLDR=$(BASE_FLDR)/src/at_intf
+SEGFAULT_SRC_FLDR=$(BASE_FLDR)/src/segfault_handler
 TF_SRC_FLDR=$(BASE_FLDR)/src/tensorflow
 TF_LOCUSTA_SRC_FLDR=$(BASE_FLDR)/src/tensorflow/tensorflow/lite/locusta
 MEMCACHED_SRC_FLDR=$(BASE_FLDR)/src/memcached
@@ -50,6 +51,7 @@ $(TF_LOCUSTA_SRC_FLDR): $(TF_SRC_FLDR)/README.md
 	for file in $$(find $(LOCUSTA_SRC_FLDR) -iname '*.c' -or -iname '*.h'); do ln $$file $(TF_LOCUSTA_SRC_FLDR)/$$(basename $$file); done
 	for file in $$(find $(AT_INTF_SRC_FLDR) -iname '*.c' -or -iname '*.h'); do ln $$file $(TF_LOCUSTA_SRC_FLDR)/$$(basename $$file); done
 	for file in $$(find $(PAGE_MIGRATION_SRC_FLDR) -iname '*.h' -or -iname '*.a'); do ln $$file $(TF_LOCUSTA_SRC_FLDR)/$$(basename $$file); done
+	for file in $$(find $(SEGFAULT_SRC_FLDR) -iname '*.h' -or -iname '*.c'); do ln $$file $(TF_LOCUSTA_SRC_FLDR)/$$(basename $$file); done
 
 tflite: $(TF_LOCUSTA_SRC_FLDR) $(TF_SRC_FLDR)/README.md $(shell find $(AT_INTF_FLDR) -iname '*.c' -or -iname "*.h") $(shell find $(LOCUSTA_SRC_FLDR) -iname '*.c' -or -iname "*.h") $(shell find $(PAGE_MIGRATION_SRC_FLDR) -iname '*.h' -or -iname '*.a')
 	-git -C $(PATCH_FLDR) apply $(PATCH_FLDR)/tensorflow.patch
@@ -61,7 +63,7 @@ $(MEMCACHED_SRC_FLDR)/README.md:
 
 rt-bench:
 	-git -C $(RTBENCH_SRC_FLDR) apply $(PATCH_FLDR)/rt-bench.patch
-	make -C $(RTBENCH_SRC_FLDR) compile-isolbench compile-image-filters compile-vision
+	make -C $(RTBENCH_SRC_FLDR) compile-isolbench compile-image-filters compile-vision compile-tacle
 
 src/rt-bench/README.md:
 	git submodule update --recursive --init src/rt-bench
@@ -108,16 +110,19 @@ endif
 
 rt-bench-nfs: rt-bench test
 	mkdir -p $(NFS_TARGET_FLDR)/rtbench/canny $(NFS_TARGET_FLDR)/rtbench
-	for bench in disparity tracking mser stitch; do mkdir -p $(NFS_TARGET_FLDR)/rtbench/$$bench; cp $(RTBENCH_SRC_FLDR)/vision/benchmarks/$$bench/data/fullhd/{$$bench,*.bmp} $(NFS_TARGET_FLDR)/rtbench/$$bench/; done
+	for bench in disparity tracking mser stitch; do for size in fullhd vga; do mkdir -p $(NFS_TARGET_FLDR)/rtbench/$$bench/$$size; cp $(RTBENCH_SRC_FLDR)/vision/benchmarks/$$bench/data/$$size/{$$bench,*.bmp} $(NFS_TARGET_FLDR)/rtbench/$$bench/$$size; done; done
 	cp $(RTBENCH_SRC_FLDR)/image-filters/canny $(NFS_TARGET_FLDR)/rtbench/canny/
 	cp $(RTBENCH_SRC_FLDR)/IsolBench/bandwidth $(NFS_TARGET_FLDR)/rtbench/bandwidth
+	cp $(RTBENCH_SRC_FLDR)/IsolBench/bandwidth-threads $(NFS_TARGET_FLDR)/rtbench/bandwidth-threads
 	cp $(RTBENCH_SRC_FLDR)/image-filters/inputs/{4k,fullhd,vga}.bmp $(NFS_TARGET_FLDR)/rtbench/canny/
 	cp $(MIGRATION_SRC_FLDR)/periodic_migration $(NFS_TARGET_FLDR)/rtbench/periodic_migration
+	cp $(DUMP_TIME_SRC_FLDR)/dump_time $(NFS_TARGET_FLDR)/rtbench/dump_time
 
 tflite-nfs: tflite test
 	mkdir -p $(NFS_TARGET_FLDR)/tflite
 	cp $(TF_SRC_FLDR)/bazel-bin/tensorflow/lite/tools/benchmark/benchmark_model $(NFS_TARGET_FLDR)/tflite/
 	cp $(MIGRATION_SRC_FLDR)/periodic_migration $(NFS_TARGET_FLDR)/tflite/periodic_migration
+	cp $(DUMP_TIME_SRC_FLDR)/dump_time $(NFS_TARGET_FLDR)/tflite/dump_time
 
 memcached-nfs: memcached test mutilate $(SCRIPT_FLDR)/trigger_migration.sh $(SCRIPT_FLDR)/start_memcached.sh $(SCRIPT_FLDR)/get_memcached_libs.sh
 	mkdir -p $(NFS_TARGET_FLDR)/memcached

@@ -1,3 +1,23 @@
+diff --git a/IsolBench/bandwidth-threads.c b/IsolBench/bandwidth-threads.c
+index 9176841..7e415ee 100755
+--- a/IsolBench/bandwidth-threads.c
++++ b/IsolBench/bandwidth-threads.c
+@@ -33,6 +33,7 @@
+  **************************************************************************/
+ #ifndef _GNU_SOURCE
+ #define _GNU_SOURCE /* See feature_test_macros(7) */
++#include "logging.h"
+ #endif
+ #include <errno.h>
+ #include <fcntl.h>
+@@ -260,6 +261,7 @@ int benchmark_init(int parameters_num, void **parameters) {
+   // getopt)
+   int opt_num = parameters_num + 1;
+   char **opts = malloc(sizeof(char *) * opt_num);
++	elogf(LOG_LEVEL_DEBUG, "Allocated opts buffer\n")
+   opts[0] = "bandwidth";
+   memcpy(opts + 1, parameters, sizeof(char *) * parameters_num);
+   while ((opt = getopt(opt_num, opts, "m:a:t:i:b:h")) != -1) {
 diff --git a/generator/include/get_cpu_timestamp.h b/generator/include/get_cpu_timestamp.h
 index 12036f2..7c08043 100644
 --- a/generator/include/get_cpu_timestamp.h
@@ -79,25 +99,27 @@ index 80d815b..d4da2fb 100644
  #define SIGNAL_SYNCH_RELEASE SIGUSR1
  
 diff --git a/generator/rtbench.mk b/generator/rtbench.mk
-index 50c17b9..2646f3f 100644
+index 50c17b9..b503ae3 100644
 --- a/generator/rtbench.mk
 +++ b/generator/rtbench.mk
-@@ -16,12 +16,20 @@ PROJ_ROOT=$(realpath $(RTBENCH_GENERATOR_DIR)/..)
+@@ -16,12 +16,22 @@ PROJ_ROOT=$(realpath $(RTBENCH_GENERATOR_DIR)/..)
  RTBENCH_OBJ_FLDR=$(RTBENCH_GENERATOR_DIR)/object/$(notdir $(CROSS_COMPILE)$(CC))
  RTBENCH_H_FLDR=$(RTBENCH_GENERATOR_DIR)/include
  RTBENCH_SRC_FLDR=$(RTBENCH_GENERATOR_DIR)/src
 +LOCUSTA_SRC_FLDR=$(realpath $(PROJ_ROOT)/../locusta_utils)
 +AT_INTF_SRC_FLDR=$(realpath $(PROJ_ROOT)/../at_intf)
 +PAGE_MIGRATION_SRC_FLDR=$(realpath $(PROJ_ROOT)/../page_migration)
++SEGFAULT_SRC_FLDR=$(realpath $(PROJ_ROOT)/../segfault_handler)
 +
 +
 +LOCUSTA_SRC=$(shell find $(LOCUSTA_SRC_FLDR) -iname '*.c' -not -iname '*dlmalloc.c')
 +AT_INTF_SRC=$(shell find $(AT_INTF_SRC_FLDR) -iname '*.c' -not -iname '*dlmalloc.c')
++SEGFAULT_SRC=$(shell find $(SEGFAULT_SRC_FLDR) -iname '*.c' -not -iname '*dlmalloc.c')
 +PAGE_MIGRATION_LIB=$(PAGE_MIGRATION_SRC_FLDR)/lib/arm64
  
  # Basic compilation flags for rt-bench
 -override CFLAGS+=-Og -Wall -g -I$(RTBENCH_H_FLDR) -DGCC
-+override CFLAGS+=-Og -Wall -g -I$(RTBENCH_H_FLDR) -DGCC -I$(PAGE_MIGRATION_SRC_FLDR)/include -I$(LOCUSTA_SRC_FLDR) -I$(AT_INTF_SRC_FLDR)
++override CFLAGS+=-Og -Wall -g -I$(RTBENCH_H_FLDR) -DGCC -I$(PAGE_MIGRATION_SRC_FLDR)/include -I$(LOCUSTA_SRC_FLDR) -I$(AT_INTF_SRC_FLDR) -I$(SEGFAULT_SRC_FLDR) -rdynamic -ldl -no-pie
  
  # Add linker's flags
 -override LDFLAGS+=-lrt -lm -pthread  -Wl,--wrap=free -Wl,--wrap=malloc -Wl,--wrap=mmap
@@ -105,7 +127,7 @@ index 50c17b9..2646f3f 100644
  
  #optional features
  
-@@ -166,13 +174,14 @@ endif
+@@ -166,13 +176,14 @@ endif
  
  CXXFLAGS:=$(CFLAGS)
  
@@ -116,14 +138,14 @@ index 50c17b9..2646f3f 100644
 +RTBENCH_SRC=$(shell find $(RTBENCH_SRC_FLDR) -name '*.c' -not -name '*dlmalloc.c') $(RTBENCH_SRC_FLDR)/dlmalloc/source/dlmalloc.c
  # Lists of all object files
 -RTBENCH_O=$(addprefix $(RTBENCH_OBJ_FLDR)/,$(notdir $(RTBENCH_SRC:.c=.o)))
-+RTBENCH_O=$(addprefix $(RTBENCH_OBJ_FLDR)/,$(notdir $(RTBENCH_SRC:.c=.o))) $(addprefix $(RTBENCH_OBJ_FLDR)/,$(notdir $(LOCUSTA_SRC:.c=.o))) $(addprefix $(RTBENCH_OBJ_FLDR)/,$(notdir $(AT_INTF_SRC:.c=.o)))
++RTBENCH_O=$(addprefix $(RTBENCH_OBJ_FLDR)/,$(notdir $(RTBENCH_SRC:.c=.o))) $(addprefix $(RTBENCH_OBJ_FLDR)/,$(notdir $(LOCUSTA_SRC:.c=.o))) $(addprefix $(RTBENCH_OBJ_FLDR)/,$(notdir $(AT_INTF_SRC:.c=.o))) $(addprefix $(RTBENCH_OBJ_FLDR)/,$(notdir $(SEGFAULT_SRC:.c=.o)))
  # Lists of all header files
 -RTBENCH_H=$(shell find $(RTBENCH_H_FLDR) -name '*.h')
-+RTBENCH_H=$(shell find $(RTBENCH_H_FLDR) -name '*.h') $(shell find $(LOCUSTA_SRC_FLDR) -name '*.h') $(shell find $(PAGE_MIGRATION_SRC_FLDR) -name '*.h')
++RTBENCH_H=$(shell find $(RTBENCH_H_FLDR) -name '*.h') $(shell find $(LOCUSTA_SRC_FLDR) -name '*.h') $(shell find $(PAGE_MIGRATION_SRC_FLDR) -name '*.h')  $(shell find $(AT_INTF_SRC_FLDR) -name '*.h') $(shell find $(SEGFAULT_SRC_FLDR) -name '*.h')
  
  # RT-Bench core dependencies
  RTBENCH=$(PROJ_ROOT)/options.mk $(RTBENCH_OBJ_FLDR) $(RTBENCH_O) $(RTBENCH_H)
-@@ -204,6 +213,7 @@ else
+@@ -204,6 +215,7 @@ else
  staticx-check:
  endif
  
@@ -131,7 +153,7 @@ index 50c17b9..2646f3f 100644
  $(PROJ_ROOT)/options.mk:
  		@touch $@
  
-@@ -215,9 +225,15 @@ $(RTBENCH_SRC_FLDR)/dlmalloc/source/dlmalloc.c:
+@@ -215,9 +227,18 @@ $(RTBENCH_SRC_FLDR)/dlmalloc/source/dlmalloc.c:
  	@cd $(PROJ_ROOT)
  	@git submodule update --init --recursive $(RTBENCH_SRC_FLDR)/dlmalloc
  
@@ -141,10 +163,13 @@ index 50c17b9..2646f3f 100644
 +$(RTBENCH_OBJ_FLDR)/%.o: $(AT_INTF_SRC_FLDR)/%.c $(PROJ_ROOT)/options.mk
 +	$(CROSS_COMPILE)$(CC) $(DLMALLOC_ALIGN) $(CFLAGS) -c $< -o $@ $(LDFLAGS)
 +
++$(RTBENCH_OBJ_FLDR)/%.o: $(SEGFAULT_SRC_FLDR)/%.c $(PROJ_ROOT)/options.mk
++	$(CROSS_COMPILE)$(CC) $(DLMALLOC_ALIGN) $(CFLAGS) -c $< -o $@ $(LDFLAGS)
++
  $(RTBENCH_OBJ_FLDR)/dlmalloc.o: $(RTBENCH_SRC_FLDR)/dlmalloc/source/dlmalloc.c $(PROJ_ROOT)/options.mk
  	@echo "setting up dlmalloc"
 -	git -C $(RTBENCH_SRC_FLDR)/dlmalloc apply ../dlmalloc.patch
-+	git -C $(RTBENCH_SRC_FLDR)/dlmalloc apply --check --reverse ../dlmalloc.patch || git -C $(RTBENCH_SRC_FLDR)/dlmalloc apply ../dlmalloc.patch
++	#git -C $(RTBENCH_SRC_FLDR)/dlmalloc apply --check --reverse ../dlmalloc.patch || git -C $(RTBENCH_SRC_FLDR)/dlmalloc apply ../dlmalloc.patch
  	$(CROSS_COMPILE)$(CC) $(DLMALLOC_ALIGN) $(CFLAGS) -c $< -o $@ $(LDFLAGS)
  
  $(RTBENCH_OBJ_FLDR)/main.o: $(RTBENCH_SRC_FLDR)/main.c  $(RTBENCH_H) $(PROJ_ROOT)/options.mk
@@ -154,6 +179,112 @@ diff --git a/generator/src/dlmalloc b/generator/src/dlmalloc
 @@ -1 +1 @@
 -Subproject commit 8a73d769483b2f87f74f4f441245f98d5d8860d3
 +Subproject commit 8a73d769483b2f87f74f4f441245f98d5d8860d3-dirty
+diff --git a/generator/src/dlmalloc.patch b/generator/src/dlmalloc.patch
+index 91dc08b..187147d 100644
+--- a/generator/src/dlmalloc.patch
++++ b/generator/src/dlmalloc.patch
+@@ -1,8 +1,8 @@
+ diff --git a/source/dlmalloc.c b/source/dlmalloc.c
+-index 03d9e6c..8d5da13 100644
++index 03d9e6c..9a21ade 100644
+ --- a/source/dlmalloc.c
+ +++ b/source/dlmalloc.c
+-@@ -16,14 +16,14 @@
++@@ -16,18 +16,20 @@
+  #include <stdint.h>
+  #include <stddef.h>
+  
+@@ -18,8 +18,15 @@ index 03d9e6c..8d5da13 100644
+ +#define MORECORE rtbench_sbrk
+  #define MORECORE_CONTIGUOUS 1
+  #define MORECORE_CANNOT_TRIM 1
+- #define USE_DL_PREFIX
+-@@ -588,8 +588,8 @@ MAX_RELEASE_CHECK_RATE   default: 4095 unless not HAVE_MMAP
++-#define USE_DL_PREFIX
+++#define USE_DL_PREFIX 1
++ #define LACKS_TIME_H
+++#define MSPACES 0
+++#define HAVE_MMAP 0
++ 
++ #if defined(__ARMCC_VERSION)
++ #define LACKS_SYS_TYPES_H
++@@ -588,8 +590,8 @@ MAX_RELEASE_CHECK_RATE   default: 4095 unless not HAVE_MMAP
+  #define WIN32_LEAN_AND_MEAN
+  #include <windows.h>
+  #include <tchar.h>
+@@ -30,7 +37,7 @@ index 03d9e6c..8d5da13 100644
+  #define LACKS_UNISTD_H
+  #define LACKS_SYS_PARAM_H
+  #define LACKS_SYS_MMAN_H
+-@@ -613,8 +613,8 @@ MAX_RELEASE_CHECK_RATE   default: 4095 unless not HAVE_MMAP
++@@ -613,8 +615,8 @@ MAX_RELEASE_CHECK_RATE   default: 4095 unless not HAVE_MMAP
+  #if defined(DARWIN) || defined(_DARWIN)
+  /* Mac OSX docs advise not to use sbrk; it seems better to use mmap */
+  #ifndef HAVE_MORECORE
+@@ -41,7 +48,7 @@ index 03d9e6c..8d5da13 100644
+  /* OSX allocators provide 16 byte alignment */
+  #ifndef MALLOC_ALIGNMENT
+  #define MALLOC_ALIGNMENT ((size_t)16U)
+-@@ -682,14 +682,14 @@ MAX_RELEASE_CHECK_RATE   default: 4095 unless not HAVE_MMAP
++@@ -682,14 +684,14 @@ MAX_RELEASE_CHECK_RATE   default: 4095 unless not HAVE_MMAP
+  #define MALLOC_INSPECT_ALL 0
+  #endif  /* MALLOC_INSPECT_ALL */
+  #ifndef HAVE_MMAP
+@@ -58,7 +65,7 @@ index 03d9e6c..8d5da13 100644
+  #define _GNU_SOURCE /* Turns on mremap() definition */
+  #else   /* linux */
+  #define HAVE_MREMAP 0
+-@@ -700,13 +700,13 @@ MAX_RELEASE_CHECK_RATE   default: 4095 unless not HAVE_MMAP
++@@ -700,13 +702,13 @@ MAX_RELEASE_CHECK_RATE   default: 4095 unless not HAVE_MMAP
+  #endif  /* MALLOC_FAILURE_ACTION */
+  #ifndef HAVE_MORECORE
+  #if ONLY_MSPACES
+@@ -74,7 +81,7 @@ index 03d9e6c..8d5da13 100644
+  #else   /* !HAVE_MORECORE */
+  #define MORECORE_DEFAULT sbrk
+  #ifndef MORECORE_CONTIGUOUS
+-@@ -6044,7 +6044,7 @@ int mspace_mallopt(int param_number, int value) {
++@@ -6044,7 +6046,7 @@ int mspace_mallopt(int param_number, int value) {
+    this section, adding some #includes, and setting up the appropriate
+    defines above:
+  
+@@ -83,3 +90,10 @@ index 03d9e6c..8d5da13 100644
+  
+    There is also a shutdown routine that should somehow be called for
+    cleanup upon program exit.
++@@ -6322,4 +6324,4 @@ History:
++       * Based loosely on libg++-1.2X malloc. (It retains some of the overall
++          structure of old version,  but most details differ.)
++ 
++-*/
+++*/
++\ No newline at end of file
+diff --git a/generator/src/logging.c b/generator/src/logging.c
+index 44bc3d5..ee45565 100644
+--- a/generator/src/logging.c
++++ b/generator/src/logging.c
+@@ -333,9 +333,7 @@ FILE *open_output_file(char *default_filename, char *filename_prefix,
+     snprintf(fname, fname_len, "%s%s", filename_prefix, filename_suffix);
+   } else {
+     fname_len = strlen(default_filename) + 1;
+-    fname = malloc(sizeof(char) * fname_len);
+-    memset(fname, 0, sizeof(char) * fname_len);
+-    snprintf(fname, fname_len, "%s", default_filename);
++    fname = default_filename;
+   }
+   if (mode == NULL) {
+     mode = "a";
+@@ -343,7 +341,9 @@ FILE *open_output_file(char *default_filename, char *filename_prefix,
+           fname);
+   }
+   filep = fopen(fname, mode);
+-  free(fname);
++	if(filename_prefix!=NULL){
++			free(fname);
++	}
+   if (filep == NULL) {
+     perror("Error opening file");
+   }
 diff --git a/generator/src/main.c b/generator/src/main.c
 index 31348c9..cff7d68 100644
 --- a/generator/src/main.c
@@ -168,7 +299,7 @@ index 31348c9..cff7d68 100644
      elogf(LOG_LEVEL_TRACE, "\tsynchonised start enabled: %d\n",
          parsed_args->synch_start);
 diff --git a/generator/src/memory_watcher.c b/generator/src/memory_watcher.c
-index 1c2d310..f5b2575 100644
+index 1c2d310..23abbcc 100644
 --- a/generator/src/memory_watcher.c
 +++ b/generator/src/memory_watcher.c
 @@ -11,6 +11,7 @@
@@ -241,7 +372,7 @@ index 1c2d310..f5b2575 100644
        memory_watcher_config.pagemap_fd <= 0) {
      return 0;
    }
-@@ -132,7 +134,7 @@ static int translate_va(u64 vaddr) {
+@@ -132,12 +134,26 @@ static int translate_va(u64 vaddr) {
      return -1;
    }
  
@@ -250,7 +381,26 @@ index 1c2d310..f5b2575 100644
    print_map(map);
  
    return 0;
-@@ -165,11 +167,10 @@ static int translate_va(u64 vaddr) {
+ }
+ 
++/** @brief Checks if the passed pointer belongs to the memory watcher area or not.
++ * @param[in] ptr The pointer to check.
++ * @returns `true` if pointer belong to memory watcher area, `false` otherwise.
++ */
++static inline bool ptr_belongs_to_watcher(void *ptr) {
++		if (memory_watcher_config.status > MEMORY_WATCHER_INITIALIZING &&
++				ptr >= memory_watcher_config.mapping &&
++				ptr < memory_watcher_config.mapping + memory_watcher_config.heap_size) {
++				return true;
++		} else {
++				return false;
++		}
++}
++
+ /**
+  * Memory preallocation is done via `mallopt()`, using `M_TOP_PAD`.
+  * In addition, we need to avoid having `malloc()` use `mmap()`, so `mallopt()`
+@@ -165,11 +181,10 @@ static int translate_va(u64 vaddr) {
   * bytes to setup its internal datastructures, so the maximum amount of
   * memory that latency can use would be ~1900KB.
   */
@@ -264,7 +414,7 @@ index 1c2d310..f5b2575 100644
    // correct value for the memory watcher to be enabled
    enum memory_watcher_states expected_state = MEMORY_WATCHER_DISABLED,
                               desired_state,
-@@ -194,12 +195,6 @@ void start_memory_watcher(size_t heap_size, void *heap_start,
+@@ -194,12 +209,6 @@ void start_memory_watcher(size_t heap_size, void *heap_start,
      if (__atomic_compare_exchange(&(memory_watcher_config.status),
                                    &expected_state, &initializing_state, false,
                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
@@ -277,7 +427,7 @@ index 1c2d310..f5b2575 100644
        // initialize mutex to 0, so other threads will need to wait for
        // initialization to be completed
        res = sem_init(&(memory_watcher_config.mutex), 0, 0);
-@@ -213,21 +208,19 @@ void start_memory_watcher(size_t heap_size, void *heap_start,
+@@ -213,21 +222,19 @@ void start_memory_watcher(size_t heap_size, void *heap_start,
          elogf(LOG_LEVEL_TRACE,
                "Starting  memory watcher, bytes to preallocate: %zu.\n",
                heap_size);
@@ -309,7 +459,7 @@ index 1c2d310..f5b2575 100644
          // open the file that will back the heap
          memory_watcher_config.heap_fd = open(heap_file, O_RDWR);
          if (memory_watcher_config.heap_fd < 0) {
-@@ -238,7 +231,7 @@ void start_memory_watcher(size_t heap_size, void *heap_start,
+@@ -238,7 +245,7 @@ void start_memory_watcher(size_t heap_size, void *heap_start,
          // map a region of `/dev/dem`, starting from `heap_start` and of size
          // `heap_size`
  
@@ -318,7 +468,7 @@ index 1c2d310..f5b2575 100644
          // Considering we are addressing `/dev/mem` which has a view of all the
          // physical memory this is conceptually sound. This could create
          // problems with fixed heap sizes and memory that is not 1 byte
-@@ -249,24 +242,23 @@ void start_memory_watcher(size_t heap_size, void *heap_start,
+@@ -249,24 +256,23 @@ void start_memory_watcher(size_t heap_size, void *heap_start,
          memory_watcher_config.mapping = (mem_watcher_address_t *)mmap(
              NULL, heap_size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE,
              memory_watcher_config.heap_fd,
@@ -349,13 +499,12 @@ index 1c2d310..f5b2575 100644
        memory_watcher_config.heap_size = heap_size;
        memory_watcher_config.initial_program_break =
            (mem_watcher_address_t *)sbrk(0);
-@@ -282,6 +274,18 @@ void start_memory_watcher(size_t heap_size, void *heap_start,
-         perror("Cannot find the program break during memory "
+@@ -283,13 +289,26 @@ void start_memory_watcher(size_t heap_size, void *heap_start,
                 "watcher setup.");
          exit(-1);
-+      }
+       }
 +			elogf(LOG_LEVEL_INFO,"setting up migration handler\n");
-+			res=setup_migration(memory_watcher_config.mapping,memory_watcher_config.heap_start,memory_watcher_config.heap_size/getpagesize(),0);
++			res=setup_migration(memory_watcher_config.mapping,memory_watcher_config.heap_start,memory_watcher_config.heap_size/getpagesize(),1);
 +			if (res < 0) {
 +					exit(-1);
 +			}
@@ -365,10 +514,20 @@ index 1c2d310..f5b2575 100644
 +      if (res == 0) {
 +        elogf(LOG_LEVEL_ERR, "Cannot disable mmap based allocation.\n");
 +        exit(-1);
-       }
++      }
++			elogf(LOG_LEVEL_DEBUG,"disabled mmap\n");
        res = sem_post(&(memory_watcher_config.mutex));
        if (res < 0) {
-@@ -313,16 +317,23 @@ void start_memory_watcher(size_t heap_size, void *heap_start,
+         perror("Cannot post on memory watcher mutex during init");
+         exit(-1);
+       }
+       sem_getvalue(&(memory_watcher_config.mutex), &res);
+-      elogf(LOG_LEVEL_DEBUG, "memory watcher mutex value ater init: %d\n", res);
++      elogf(LOG_LEVEL_DEBUG, "memory watcher mutex value after init: %d\n", res);
+       // now we set the memory watcher as enabled!
+       if (!__atomic_compare_exchange(&(memory_watcher_config.status),
+                                      &initializing_state, &desired_state, false,
+@@ -313,16 +332,24 @@ void start_memory_watcher(size_t heap_size, void *heap_start,
            heap_size);
      exit(-1);
    }
@@ -390,11 +549,12 @@ index 1c2d310..f5b2575 100644
        exit(-1);
      }
    }
++	elogf(LOG_LEVEL_MEM_TRACE,"Heap location: %p, end of heap %p\n",memory_watcher_config.mapping,memory_watcher_config.mapping+memory_watcher_config.heap_size );
 +  return memory_watcher_config.mapping;
  }
  
  /**
-@@ -341,6 +352,7 @@ void stop_memory_watcher() {
+@@ -341,6 +368,7 @@ void stop_memory_watcher() {
    __atomic_exchange(&(memory_watcher_config.status), &disabled_status,
                      &current_status, __ATOMIC_SEQ_CST);
    if (current_status >= MEMORY_WATCHER_ENABLED) {
@@ -402,7 +562,7 @@ index 1c2d310..f5b2575 100644
      res = sem_getvalue(&(memory_watcher_config.mutex), &semval);
      if (res < 0) {
        perror("Cannot get memory watcher mutex value during teardown (1st)");
-@@ -423,8 +435,8 @@ extern void *dlmalloc(size_t size);
+@@ -423,8 +451,8 @@ extern void *dlmalloc(size_t size);
   */
  void *__wrap_malloc(size_t size) {
    int res;
@@ -413,7 +573,12 @@ index 1c2d310..f5b2575 100644
    enum memory_watcher_states current_status;
    __atomic_load(&(memory_watcher_config.status), &current_status,
                  __ATOMIC_SEQ_CST);
-@@ -443,38 +455,16 @@ void *__wrap_malloc(size_t size) {
+@@ -439,42 +467,19 @@ void *__wrap_malloc(size_t size) {
+     __atomic_load(&(memory_watcher_config.status), &current_status,
+                   __ATOMIC_SEQ_CST);
+   }
+-  void *(*malloc)(size_t) = (current_status >= MEMORY_WATCHER_INITIALIZING)
++  void *(*malloc)(size_t) = (current_status > MEMORY_WATCHER_INITIALIZING)
                                  ? dlmalloc
                                  : __real_malloc;
  
@@ -452,11 +617,10 @@ index 1c2d310..f5b2575 100644
 -  }
 -  elogf(LOG_LEVEL_DEBUG, "wapper malloc done with pointer %p\n", pointer);
 +  elogf(LOG_LEVEL_MEM_TRACE, "Allocation done at: %p\n", pointer);
-+  elogf(LOG_LEVEL_MEM_TRACE, "wapper malloc done with pointer %p\n", pointer);
    if (translate_va((u64)pointer) < 0) {
      elogf(LOG_LEVEL_ERR, "Cannot translate pointer %p\n", pointer);
      sem_post(&(memory_watcher_config.mutex));
-@@ -520,7 +510,7 @@ void *__wrap_mmap(void *addr, size_t len, int prot, int flags, int fildes,
+@@ -520,14 +525,17 @@ void *__wrap_mmap(void *addr, size_t len, int prot, int flags, int fildes,
   * only be called by our wrapped malloc / free, inside their critical section.
   */
  void *rtbench_sbrk(intptr_t offset) {
@@ -464,8 +628,10 @@ index 1c2d310..f5b2575 100644
 +  elogf(LOG_LEVEL_MEM_TRACE,
          "wrapped sbrk with offset %ld, memory watcher status: %d\n", offset,
          memory_watcher_config.status);
++    elogf(LOG_LEVEL_MEM_TRACE, "wrapped sbrk current program break %p\n",
++          memory_watcher_config.fixed_heap_program_break);
    void *pointer = NULL;
-@@ -528,6 +518,7 @@ void *rtbench_sbrk(intptr_t offset) {
+   enum memory_watcher_states current_status;
    __atomic_load(&(memory_watcher_config.status), &current_status,
                  __ATOMIC_SEQ_CST);
    switch (current_status) {
@@ -473,7 +639,7 @@ index 1c2d310..f5b2575 100644
    case MEMORY_WATCHER_FILE_HEAP:
    case MEMORY_WATCHER_FIXED_HEAP:
      // with a positive increment we need to check if the new program break is
-@@ -550,7 +541,7 @@ void *rtbench_sbrk(intptr_t offset) {
+@@ -550,7 +558,7 @@ void *rtbench_sbrk(intptr_t offset) {
      pointer = memory_watcher_config.fixed_heap_program_break;
      memory_watcher_config.fixed_heap_program_break +=
          offset; // modify the current program break
@@ -482,16 +648,16 @@ index 1c2d310..f5b2575 100644
            memory_watcher_config.fixed_heap_program_break);
      break;
    case MEMORY_WATCHER_DISABLED:
-@@ -561,25 +552,11 @@ void *rtbench_sbrk(intptr_t offset) {
+@@ -561,24 +569,10 @@ void *rtbench_sbrk(intptr_t offset) {
      pointer = (void *)-1;
      break;
    case MEMORY_WATCHER_INITIALIZING:
 -    elogf(LOG_LEVEL_DEBUG,
-+    elogf(LOG_LEVEL_MEM_TRACE,
++    elogf(LOG_LEVEL_ERR,
            "Usage of rtbench_sbrk() to change program break size during "
-           "memory watcher initialization, allowed.");
-     pointer = sbrk(offset);
-     break;
+-          "memory watcher initialization, allowed.");
+-    pointer = sbrk(offset);
+-    break;
 -  case MEMORY_WATCHER_ENABLED:
 -    if (offset <= 0) {
 -      if (offset < 0) {
@@ -505,11 +671,12 @@ index 1c2d310..f5b2575 100644
 -      errno = ENOMEM;
 -      pointer = (void *)-1;
 -    }
--    break;
++          "memory watcher initialization is not allowed, aborting.");
++    pointer = (void*)-1;
+     break;
    default:
      elogf(LOG_LEVEL_ERR, "Invalid memory watcher status: %d.\n",
-           memory_watcher_config.status);
-@@ -588,7 +565,7 @@ void *rtbench_sbrk(intptr_t offset) {
+@@ -588,7 +582,7 @@ void *rtbench_sbrk(intptr_t offset) {
      break;
    }
  
@@ -518,7 +685,7 @@ index 1c2d310..f5b2575 100644
    if (translate_va((u64)memory_watcher_config.fixed_heap_program_break) < 0) {
      elogf(LOG_LEVEL_ERR, "Cannot translate pointer %p\n", pointer);
      exit(-1);
-@@ -612,7 +589,7 @@ extern void dlfree(void *ptr);
+@@ -612,7 +606,7 @@ extern void dlfree(void *ptr);
  void __wrap_free(void *ptr) {
    enum memory_watcher_states current_status;
    int res;
@@ -527,7 +694,29 @@ index 1c2d310..f5b2575 100644
    if (translate_va((u64)ptr) < 0) {
      elogf(LOG_LEVEL_ERR, "Cannot translate pointer %p\n", ptr);
      exit(-1);
-@@ -640,6 +617,131 @@ void __wrap_free(void *ptr) {
+@@ -629,8 +623,19 @@ void __wrap_free(void *ptr) {
+     __atomic_load(&(memory_watcher_config.status), &current_status,
+                   __ATOMIC_SEQ_CST);
+   }
+-  if (current_status >= MEMORY_WATCHER_INITIALIZING) {
+-    dlfree(ptr);
++  if (current_status > MEMORY_WATCHER_INITIALIZING) {
++    // here we need to check if the user is freeing memory that was now given by
++    // us
++    elogf(LOG_LEVEL_MEM_TRACE,"Check if %p is in range (%p to %p)\n",ptr,memory_watcher_config.mapping,memory_watcher_config.mapping+memory_watcher_config.heap_size);
++			if(ptr_belongs_to_watcher(ptr)){
++					//we use dlfree if we are in range
++    elogf(LOG_LEVEL_MEM_TRACE,"In range! using dlfree\n");
++					dlfree(ptr);
++			} else {
++    elogf(LOG_LEVEL_MEM_TRACE,"Not in range! using glibc free\n");
++					// or the glibc free if we are not
++					__real_free(ptr);
++			}
+   } else {
+     __real_free(ptr);
+   }
+@@ -640,6 +645,131 @@ void __wrap_free(void *ptr) {
        perror("Cannot post on memory watcher mutex during malloc");
        exit(-1);
      }
@@ -565,8 +754,8 @@ index 1c2d310..f5b2575 100644
 +                  __ATOMIC_SEQ_CST);
 +  }
 +  void *(*calloc)(size_t, size_t) =
-+      (current_status >= MEMORY_WATCHER_INITIALIZING) ? dlcalloc
-+                                                      : __real_calloc;
++      (current_status >MEMORY_WATCHER_INITIALIZING) ? dlcalloc
++                                                     : __real_calloc;
 +
 +  elogf(LOG_LEVEL_MEM_TRACE, "wrapped calloc mem watcher config status:%d \n",
 +        memory_watcher_config.status);
@@ -620,8 +809,8 @@ index 1c2d310..f5b2575 100644
 +                  __ATOMIC_SEQ_CST);
 +  }
 +  void *(*realloc)(void *, size_t) =
-+      (current_status >= MEMORY_WATCHER_INITIALIZING) ? dlrealloc
-+                                                      : __real_realloc;
++      (ptr_belongs_to_watcher(p)) ? dlrealloc
++			: __real_realloc;
 +
 +  elogf(LOG_LEVEL_MEM_TRACE, "wrapped realloc mem watcher config status:%d \n",
 +        memory_watcher_config.status);

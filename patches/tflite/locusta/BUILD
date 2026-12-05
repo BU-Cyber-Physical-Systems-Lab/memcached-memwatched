@@ -9,10 +9,12 @@ cc_library(
     name = "locusta",
     srcs = [
         "locusta.c",
+        "segfault_handler.c",
         "at_intf_user.c",
     ],
     hdrs = [
         "locusta.h",
+        "segfault_handler.h",
         "at_intf_user.h",
         "at_intf.h",
         "page_migration_lib.h"
