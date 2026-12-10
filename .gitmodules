@@ -11,3 +11,9 @@
 [submodule "src/tensorflow"]
 	path = src/tensorflow
 	url = https://github.com/tensorflow/tensorflow.git
+[submodule "src/valkey"]
+	path = src/valkey
+	url = https://github.com/valkey-io/valkey.git
+[submodule "src/valkey-aarch64"]
+	path = src/valkey-aarch64
+	url = https://github.com/valkey-io/valkey.git

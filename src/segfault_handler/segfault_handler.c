@@ -9,9 +9,55 @@
 #include <sys/wait.h>
 #include <dlfcn.h>
 #include "segfault_handler.h"
+#include "at_intf_user.h"
+#include "locusta.h"
 
 #define MAX_STACK_FRAMES 64
 #define MAX_FUNC_NAME 256
+
+static int at_intf_fd=-1;
+static void query_at_intf(void *ptr,void *ptr_to_check) {
+    struct at_packet ptr_packet = {
+        .request = {
+            .vaddr = (uint64_t )ptr,
+            .write = (__u8) 1,
+        },
+    }, ptr_to_check_packet = {
+        .request = {
+            .vaddr = (uint64_t )ptr_to_check,
+            .write = (__u8) 1,
+        },
+    };
+		if (ptr_to_check != NULL && ptr == ptr_to_check) {
+				return;
+		}
+		if (ioctl(at_intf_fd, AT_INTF_IOC_TRANSLATE, &ptr_packet) < 0) {
+				perror("Cannot do at_intf ioctl for ptr");
+		}
+		if (ptr_to_check != NULL) {
+				if (ioctl(at_intf_fd, AT_INTF_IOC_TRANSLATE, &ptr_to_check_packet) < 0) {
+						perror("Cannot do at_intf ioctl for ptr_to_check");
+				}
+		}
+		if (ptr_to_check != NULL) {
+				if(!ptr_to_check_packet.response.check.aborted) {
+                                  fprintf(stderr,
+                                          "AT_INTF: ptr_to_check (%p) != ptr "
+                                          "(%p)!\n ptr translates to 0x%llx\n "
+                                          "ptr_to_check translates to %llx\n",
+                                          ptr_to_check,ptr,ptr_packet.response.success.pa_pfn,ptr_to_check_packet.response.success.pa_pfn);
+				} else {
+						fprintf(stderr,"ERROR: AT_INTF failed to translate ptr_to_check %p\n",ptr_to_check);
+				}
+		} else {
+				if (!ptr_packet.response.check.aborted) {
+						fprintf(stderr,"AT_INTF:ptr %p translates to 0x%llx\n",ptr,ptr_packet.response.success.pa_pfn);
+				} else {
+						fprintf(stderr,"ERROR: AT_INTF failed to translate ptr %p\n",ptr);
+				}
+		}
+}
+
 
 // Function to get base address of the main executable
 void* get_base_address(void) {
@@ -104,7 +150,15 @@ void segfault_handler(int sig, siginfo_t *si, void *unused) {
     char **strings;
     size_t i;
     
-    printf("\n=== SEGMENTATION FAULT DETECTED ===\n");
+    printf("\n=== SEGMENTATION FAULT DETECTED AT ===\n");
+    printf("\n FAULTY ADDR %p \n",si->si_addr);
+    sleep(1);
+    printf("\n PRESS A KEY TO TRANSLATE THE ADDR \n");
+    //getchar();
+	//query_at_intf(si->si_addr,NULL);
+    printf(" YOU SPIN ME ROUND ROUND BABY ROUND ROUND\n");
+    while(1){};
+    return;
     printf("Signal: %d (%s)\n", sig, strsignal(sig));
     printf("Fault address: %p\n", si->si_addr);
     
@@ -174,9 +228,15 @@ void segfault_handler(int sig, siginfo_t *si, void *unused) {
 // Function to install the signal handler
 void install_segfault_handler(void) {
     struct sigaction sa;
-    
+
+   at_intf_fd = open("/dev/" AT_INTF_DEV_FILENAME, O_RDWR);
+    if (at_intf_fd < 0) {
+        perror("Cannot open at at_intf device!");
+        exit(-1);
+    }
     memset(&sa, 0, sizeof(sa));
     sigemptyset(&sa.sa_mask);
+    sigaddset(&sa.sa_mask,MIGRATION_SIGNAL);
     sa.sa_flags = SA_SIGINFO;
     sa.sa_sigaction = segfault_handler;
     
@@ -185,7 +245,7 @@ void install_segfault_handler(void) {
         exit(EXIT_FAILURE);
     }
     
-    // printf("Segmentation fault handler installed.\n");
+    printf("Segmentation fault handler installed.\n");
     // printf("Base address of executable: %p\n", get_base_address());
 }
 

@@ -34,7 +34,13 @@ static bool migration_setup = false;
 /// The signal mask for all the migration signals
 static sigset_t migration_signal_mask;
 
+static bool need_to_revert_locusta = false;
+
+static int locusta_revert_dst_id=-1;
+
 static FILE *migrations_file = NULL;
+
+static pid_t tool_pid = 0;
 
 /// Get timestamp from CLOCK_MONOTONIC
 static inline long double get_timestamp(void) {
@@ -238,12 +244,19 @@ static void locusta_handler(int sig, siginfo_t *info, void *ucontext) {
     }
     if (signal_value.payload.engine >= MIGRATION_ENGINE_SW &&
         signal_value.payload.engine <= MIGRATION_ENGINE_LOCUSTA) {
-        if (verbose > 0) {
+        if (verbose >= 0) {
             fprintf(stderr,
-                    "Triggering migration with dst: %hhu, engine %hhu and mode "
-                    "%hhu\n",
+                    "%Lf Triggering migration with dst: %hhu, engine %hhu and mode "
+                    "%hhu\n",get_timestamp(),
                     signal_value.payload.dst_id, signal_value.payload.engine,
                     signal_value.payload.mode);
+        }
+        if (signal_value.payload.engine == MIGRATION_ENGINE_LOCUSTA) {
+            if (signal_value.payload.dst_id != locusta_revert_dst_id) {
+                need_to_revert_locusta = true;
+            } else {
+                need_to_revert_locusta=false;
+            }
         }
         trigger_migration(signal_value.payload.dst_id,
                           signal_value.payload.engine,
@@ -282,16 +295,17 @@ void print_destinations(struct migration_dst *dsts, size_t count) {
     }
 }
 
-void on_exit_migration_cleanup(int intarg, void *voidarg) {
-    destroy_migration_handler();
-}
+/* void on_exit_migration_cleanup(int intarg, void *voidarg) { */
+/*     destroy_migration_handler(); */
+/* } */
 
 int setup_migration(void *source, size_t offset, size_t size,
                     int verbose_level) {
     int res = -1;
     bool current_setup_val = false;
     verbose = verbose_level;
-    if (verbose > 0) {
+    need_to_revert_locusta=false;
+    if (verbose >= 0) {
         fprintf(stderr,
                 "DEBUG: migration source addr %p, offset 0x%lx, size: %lu\n",
                 source, offset, size);
@@ -308,7 +322,7 @@ int setup_migration(void *source, size_t offset, size_t size,
                                       &sw_dsts_count);
     if (res < 0) {
         fprintf(stderr,
-                "ERROR: Cannot enumerate software migration destinations!");
+                "ERROR: Cannot enumerate software migration destinations!\n");
         return res;
     }
     if (verbose > 0) {
@@ -319,8 +333,19 @@ int setup_migration(void *source, size_t offset, size_t size,
                                       &hw_dsts_count);
     if (res < 0) {
         fprintf(stderr,
-                "ERROR: Cannot enumerate locusta migration destinations!");
+                "ERROR: Cannot enumerate locusta migration destinations!\n");
         return res;
+    }
+    for (int i = 0; i < hw_dsts_count; i++) {
+        if (strstr(hw_dsts[i].name, "revert") != NULL) {
+            locusta_revert_dst_id = hw_dsts[i].id;
+            break;
+      }
+    }
+    if (locusta_revert_dst_id < 0) {
+        fprintf(stderr,
+                "ERROR: Cannot find locusta revert ID!\n");
+        return -1;
     }
     if (verbose > 0) {
         printf("HW destinations for migration:\n");
@@ -371,11 +396,13 @@ int setup_migration(void *source, size_t offset, size_t size,
                     premigration_dst->start);
         }
     }
-    res = on_exit(on_exit_migration_cleanup, NULL);
-    if (res < 0) {
-        fprintf(stderr, "ERROR: Cannot register migiration cleanup on exit");
-        return -1;
-    }
+    /* res = on_exit(on_exit_migration_cleanup, NULL); */
+    /* if (res < 0) { */
+    /*     fprintf(stderr, "ERROR: Cannot register migiration cleanup on exit"); */
+    /*     return -1; */
+    /* } else { */
+    /*     fprintf(stderr,"DEBUG: Registered migration cleanup on exit\n"); */
+    /* } */
     current_setup_val = true;
     __atomic_store(&can_migrate, &current_setup_val, __ATOMIC_SEQ_CST);
     __atomic_store(&migration_setup, &current_setup_val, __ATOMIC_SEQ_CST);
@@ -387,7 +414,6 @@ int setup_migration(void *source, size_t offset, size_t size,
 
 int start_periodic_migration_tool(void) {
     int res = 0;
-    pid_t tool_pid = 0;
     bool current_setup_val;
     __atomic_load(&migration_setup, &current_setup_val, __ATOMIC_SEQ_CST);
     if (!current_setup_val) {
@@ -424,9 +450,17 @@ void destroy_migration_handler(void) {
     if (!__atomic_compare_exchange(&migration_setup, &expected_setup_status,
                                    &desired_setup_status, false,
                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+        fprintf(stderr, "DEBUG: Migration cleanup alredy called, skipping 2n call\n");
         return;
     }
-    if (verbose > 0) {
+    if (tool_pid > 0) {
+        fprintf(stderr, "DEBUG: Killing periodic_migation program\n");
+    res = kill(tool_pid, SIGINT);
+    if (res < 0) {
+        perror("Cannot stop migration program\n");
+    }
+    }
+    if (verbose >= 0) {
         fprintf(stderr, "DEBUG: Disabling migration handler\n");
     }
     res = sigprocmask(SIG_BLOCK, &migration_signal_mask, NULL);
@@ -447,12 +481,6 @@ void destroy_migration_handler(void) {
     if (verbose > 0) {
         fprintf(stderr, "DEBUG: Disabled new migrations\n");
     }
-    migration_cleanup();
-    sleep(1);
-    if (verbose > 0) {
-        fprintf(stderr, "DEBUG: Done migration cleanup\n");
-    }
-    unlink("/tmp/bmark_to_migrate");
     if (migrations_file != NULL) {
         if (verbose > 0) {
             printf("DEBUG: Saving migration timestamps to file\n");
@@ -465,4 +493,20 @@ void destroy_migration_handler(void) {
         fflush(migrations_file);
         fclose(migrations_file);
     }
+    /* if (need_to_revert_locusta) { */
+    /*     fprintf(stderr, "DEBUG: Moving back pages to their origian location\n"); */
+    /* need_to_revert_locusta=false; */
+    /*     sleep(2); */
+    /*     trigger_migration(locusta_revert_dst_id, MIGRATION_ENGINE_LOCUSTA,0); */
+    /* } */
+    //fprintf(stderr, "DEBUG: About to do migration cleanup\n");
+    fprintf(stderr, "DEBUG: Doing migration cleanup\n");
+    migration_cleanup();
+    fprintf(stderr, "DEBUG: waiting until it's safe to exit\n");
+    while(!migration_safe_to_exit()){}
+    sleep(1);
+    if (verbose >= 0) {
+        fprintf(stderr, "DEBUG: Done migration cleanup\n");
+    }
+    unlink("/tmp/bmark_to_migrate");
 }

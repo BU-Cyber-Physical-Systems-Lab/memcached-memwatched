@@ -509,13 +509,13 @@ def main() -> None:
     plot_migration_slowdown(
         bmark_data, output_folder, args.plot_format, args.interactive_plot
     )
-    plot_migration_timeline(
-        bmark_data,
-        migration_data,
-        output_folder,
-        args.plot_format,
-        args.interactive_plot,
-    )
+    # plot_migration_timeline(
+    #     bmark_data,
+    #     migration_data,
+    #     output_folder,
+    #     args.plot_format,
+    #     args.interactive_plot,
+    # )
     plot_migration_stats(
         bmark_data, output_folder, args.plot_format, args.interactive_plot
     )

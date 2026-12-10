@@ -63,7 +63,7 @@ $(MEMCACHED_SRC_FLDR)/README.md:
 
 rt-bench:
 	-git -C $(RTBENCH_SRC_FLDR) apply $(PATCH_FLDR)/rt-bench.patch
-	make -C $(RTBENCH_SRC_FLDR) compile-isolbench compile-image-filters compile-vision compile-tacle
+	make -C $(RTBENCH_SRC_FLDR) compile-isolbench compile-image-filters compile-vision
 
 src/rt-bench/README.md:
 	git submodule update --recursive --init src/rt-bench
@@ -110,7 +110,7 @@ endif
 
 rt-bench-nfs: rt-bench test
 	mkdir -p $(NFS_TARGET_FLDR)/rtbench/canny $(NFS_TARGET_FLDR)/rtbench
-	for bench in disparity tracking mser stitch; do for size in fullhd vga; do mkdir -p $(NFS_TARGET_FLDR)/rtbench/$$bench/$$size; cp $(RTBENCH_SRC_FLDR)/vision/benchmarks/$$bench/data/$$size/{$$bench,*.bmp} $(NFS_TARGET_FLDR)/rtbench/$$bench/$$size; done; done
+	for bench in disparity localization mser multi_ncut svm pca sift stitch texture_synthesis tracking; do mkdir -p $(NFS_TARGET_FLDR)/rtbench/$$bench; cp -r $(RTBENCH_SRC_FLDR)/vision/benchmarks/$$bench/data/* $(NFS_TARGET_FLDR)/rtbench/$$bench/; done
 	cp $(RTBENCH_SRC_FLDR)/image-filters/canny $(NFS_TARGET_FLDR)/rtbench/canny/
 	cp $(RTBENCH_SRC_FLDR)/IsolBench/bandwidth $(NFS_TARGET_FLDR)/rtbench/bandwidth
 	cp $(RTBENCH_SRC_FLDR)/IsolBench/bandwidth-threads $(NFS_TARGET_FLDR)/rtbench/bandwidth-threads

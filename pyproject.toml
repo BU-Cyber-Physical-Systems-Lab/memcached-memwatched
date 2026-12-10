@@ -7,7 +7,7 @@ authors = [
     { name = "nick1296", email = "mnico@bu.edu" }
 ]
 requires-python = ">=3.10,<3.14"
-dependencies = ["pandas", "seaborn", "numpy", "matplotlib", "halo", "tqdm", "rich", "alive-progress", "dill", "ultralytics",'litert-torch>=0.10.0', 'ai-edge-litert>=2.3.0' ]
+dependencies = ["pandas", "seaborn", "numpy", "matplotlib", "halo", "tqdm", "rich", "alive-progress", "dill", "ultralytics",'litert-torch>=0.10.0', 'ai-edge-litert>=2.3.0', 'ipydatagrid', 'visidata']
 
 [project.scripts]
 tensorflow = "tensorflow:main"

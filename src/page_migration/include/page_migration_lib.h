@@ -67,4 +67,9 @@ int migrate_to(void *src, size_t src_size, enum migration_engine engine, int dst
  */
 void migration_cleanup(void);
 
+/**
+ * @brief Check if it is safe to exit the program, i.e., if there are no ongoing migrations.
+ */
+int migration_safe_to_exit(void);
+
 #endif

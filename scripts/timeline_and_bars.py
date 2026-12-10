@@ -135,7 +135,7 @@ def time_limits(jobs, windows, migrations):
     return low - padding, high + padding
 
 
-def plot_timeline(jobs, windows, migrations, relative_time, width, height,application,migration_target):
+def plot_timeline(jobs, windows, migrations, relative_time, width, height,application,engine,migration_target):
     if relative_time:
         jobs, windows, migrations = shift_data(
             jobs, windows, migrations, jobs["start"].iloc[0]
@@ -194,9 +194,9 @@ def plot_timeline(jobs, windows, migrations, relative_time, width, height,applic
     )
     ax.set_ylabel("Job runtime (s)")
     if migration_target == "application":
-        ax.set_title(f"{application} execution timeline, migration of {application}")
+        ax.set_title(f"{application} execution timeline, {engine} migration of {application}")
     else:
-        ax.set_title(f"{application} execution timeline, migration of interfering workload")
+        ax.set_title(f"{application} execution timeline, {engine} migration of interfering workload")
     ax.ticklabel_format(axis="x", style="plain", useOffset=False)
 
     handles = [
@@ -225,7 +225,7 @@ def plot_timeline(jobs, windows, migrations, relative_time, width, height,applic
     return fig
 
 
-def plot_bars(jobs, windows, migrations, initial_location, width, height,application,migration_target):
+def plot_bars(jobs, windows, migrations, initial_location, width, height,application,engine,migration_target):
     # Bar plots always use relative time.
     jobs, windows, migrations = shift_data(
         jobs, windows, migrations, jobs["start"].iloc[0]
@@ -352,9 +352,9 @@ def plot_bars(jobs, windows, migrations, initial_location, width, height,applica
     ax.set_xlabel("Time since first job start (s)")
     ax.set_ylabel("Job runtime (s)")
     if migration_target == "application":
-        ax.set_title(f"{application} execution timeline, migration of {application}")
+        ax.set_title(f"{application} execution timeline, {engine} migration of {application}")
     else:
-        ax.set_title(f"{application} execution timeline, migration of interfering workload")
+        ax.set_title(f"{application} execution timeline, {engine} migration of interfering workload")
     ax.grid(axis="x", visible=False)
     ax.grid(axis="y", color="#D9D9D9", linewidth=0.5)
     ax.set_axisbelow(True)
@@ -431,12 +431,12 @@ def main():
         if mode == "timeline":
             fig = plot_timeline(
                 jobs, windows, migrations,
-                args.relative_time, args.width, args.height, application,args.migration_target
+                args.relative_time, args.width, args.height, application, engine,args.migration_target
             )
         else:
             fig = plot_bars(
                 jobs, windows, migrations,
-                args.initial_location, args.width, args.height, application, args.migration_target
+                args.initial_location, args.width, args.height, application,engine, args.migration_target
             )
 
         if args.out:
