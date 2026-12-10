@@ -19,10 +19,10 @@ index ed2ea9af4bd..82ffe383a54 100644
  )
  
 diff --git a/tensorflow/lite/arena_planner.cc b/tensorflow/lite/arena_planner.cc
-index 4f21713e84d..28180ee63b3 100644
+index 4f21713e84d..c7b28f852da 100644
 --- a/tensorflow/lite/arena_planner.cc
 +++ b/tensorflow/lite/arena_planner.cc
-@@ -23,12 +23,30 @@ limitations under the License.
+@@ -23,12 +23,31 @@ limitations under the License.
  #include <utility>
  #include <vector>
  
@@ -35,25 +35,26 @@ index 4f21713e84d..28180ee63b3 100644
  
 + struct fixed_memory_arena fixed_arena;
 +
-+void enable_fixed_arena(size_t size, uint64_t start) {
++void enable_fixed_arena(size_t size, uint64_t start,size_t migration_size,bool verbose) {
 +  fixed_arena.enable = true;
 +  fixed_arena.global_size = size;
 +  fixed_arena.normal_size = size/2;
 +  fixed_arena.persistent_size = size/2;
 +  fixed_arena.global_start_offset = start;
++  fixed_arena.migration_size=(migration_size>0)?migration_size:size;
 +  fixed_arena.persistent_start_offset = 0;
 +  fixed_arena.persistent_start_offset = fixed_arena.global_start_offset +(size /2);
 +  fixed_arena.base_pointer=(char*)mmap(NULL,fixed_arena.global_size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
 +    mlockall(MCL_CURRENT | MCL_FUTURE);
-+  printf("setting up migration handler\n");
-+  setup_migration(fixed_arena.base_pointer,fixed_arena.global_start_offset, fixed_arena.global_size/getpagesize(),1);
-+  printf("Migration handler ready\n");
++  fprintf(stderr,"setting up migration handler with start %p, size %zu and migration size %zu\n",start,size,migration_size);
++  setup_migration(fixed_arena.base_pointer,fixed_arena.global_start_offset, fixed_arena.migration_size/getpagesize(),(verbose)? 1:0);
++  fprintf(stderr, "Migration handler ready\n");
 +}
 +
  constexpr int32_t kLastActiveNodeUndefined =
      std::numeric_limits<int32_t>::max();
  constexpr int32_t kNodeNotAssigned = std::numeric_limits<int32_t>::max();
-@@ -40,16 +58,21 @@ ArenaPlanner::ArenaPlanner(TfLiteContext* context,
+@@ -40,16 +59,21 @@ ArenaPlanner::ArenaPlanner(TfLiteContext* context,
                             int subgraph_index)
      : context_(context),
        graph_info_(std::move(graph_info)),
@@ -80,7 +81,7 @@ index 4f21713e84d..28180ee63b3 100644
  
  std::intptr_t ArenaPlanner::BasePointer(TfLiteAllocationType type) {
 diff --git a/tensorflow/lite/arena_planner.h b/tensorflow/lite/arena_planner.h
-index f4644d15986..fc7660a40d9 100644
+index f4644d15986..b363088e7fa 100644
 --- a/tensorflow/lite/arena_planner.h
 +++ b/tensorflow/lite/arena_planner.h
 @@ -28,6 +28,12 @@ limitations under the License.
@@ -103,12 +104,12 @@ index f4644d15986..fc7660a40d9 100644
 +struct fixed_memory_arena {
 +  bool enable;
 +  uint64_t global_start_offset,persistent_start_offset, normal_start_offset ;
-+  size_t global_size,normal_size,persistent_size;
++  size_t global_size,normal_size,persistent_size,migration_size;
 +  char* base_pointer;
 +};
 +
 +extern struct fixed_memory_arena fixed_arena;
-+void enable_fixed_arena(size_t size, uint64_t start);
++void enable_fixed_arena(size_t size, uint64_t start,size_t migration_size,bool verbose);
  }  // namespace tflite
  
  #endif  // TENSORFLOW_LITE_ARENA_PLANNER_H_
@@ -270,7 +271,7 @@ index 27dd3de3e3b..4f0abf581af 100644
    float peak_mem_mb = profiling::memory::MemoryUsageMonitor::kInvalidMemUsageMB;
    if (peak_memory_reporter != nullptr) {
 diff --git a/tensorflow/lite/tools/benchmark/benchmark_tflite_model.cc b/tensorflow/lite/tools/benchmark/benchmark_tflite_model.cc
-index 9384380ca60..52f1c2ceed2 100644
+index 9384380ca60..edf74ce598c 100644
 --- a/tensorflow/lite/tools/benchmark/benchmark_tflite_model.cc
 +++ b/tensorflow/lite/tools/benchmark/benchmark_tflite_model.cc
 @@ -63,6 +63,8 @@ limitations under the License.
@@ -282,35 +283,44 @@ index 9384380ca60..52f1c2ceed2 100644
  
  void RegisterSelectedOps(::tflite::MutableOpResolver* resolver);
  
-@@ -640,6 +642,10 @@ TfLiteStatus BenchmarkInterpreterRunner::ResizeInputTensor(
+@@ -640,6 +642,12 @@ TfLiteStatus BenchmarkInterpreterRunner::ResizeInputTensor(
  BenchmarkParams BenchmarkTfLiteModel::DefaultParams() {
    BenchmarkParams default_params = BenchmarkModel::DefaultParams();
    default_params.AddParam("graph", BenchmarkParam::Create<std::string>(""));
 +default_params.AddParam(
 +    "fixed_arena_size", BenchmarkParam::Create<std::string>("0"));
 +default_params.AddParam(
++    "migration_size", BenchmarkParam::Create<std::string>("0"));
++default_params.AddParam(
 +    "fixed_arena_start", BenchmarkParam::Create<std::string>("0x0"));
    default_params.AddParam("signature_to_run_for",
                            BenchmarkParam::Create<std::string>(""));
    default_params.AddParam("list_signatures",
-@@ -731,6 +737,8 @@ BenchmarkTfLiteModel::~BenchmarkTfLiteModel() {
+@@ -731,6 +739,9 @@ BenchmarkTfLiteModel::~BenchmarkTfLiteModel() {
  std::vector<Flag> BenchmarkTfLiteModel::GetFlags() {
    std::vector<Flag> flags = BenchmarkModel::GetFlags();
    std::vector<Flag> specific_flags = {
 +    CreateFlag<std::string>("fixed_arena_size", &params_, "Fixed memory arena heap size in KB"),
++    CreateFlag<std::string>("migration_size", &params_, "Migration size in KB"),
 +      CreateFlag<std::string>("fixed_arena_start", &params_, "Fixed memory arena heap start"),
        CreateFlag<std::string>("graph", &params_, "graph file name"),
        CreateFlag<std::string>("input_layer", &params_, "input layer names"),
        CreateFlag<std::string>("input_layer_shape", &params_,
-@@ -1147,6 +1155,22 @@ TfLiteStatus BenchmarkTfLiteModel::InitInterpreter() {
+@@ -1147,6 +1158,30 @@ TfLiteStatus BenchmarkTfLiteModel::InitInterpreter() {
  }
  
  TfLiteStatus BenchmarkTfLiteModel::Init() {
 +  int res=0;
-+  size_t heap_size, heap_start;
++  size_t heap_size, heap_start,migration_size;
++  bool verbose_arena=params_.Get<bool>("verbose");
 +  res=sscanf(params_.Get<std::string>("fixed_arena_size").c_str(),"%zu",&heap_size);
 +  if (!res) {
 +    perror("Cannot parse fixed arena size flag");
++    return kTfLiteError;
++  }
++  res=sscanf(params_.Get<std::string>("migration_size").c_str(),"%zu",&migration_size);
++  if (!res) {
++    perror("Cannot parse migration size flag");
 +    return kTfLiteError;
 +  }
 +  res=sscanf(params_.Get<std::string>("fixed_arena_start").c_str(),"0x%lx",&heap_start);
@@ -320,7 +330,9 @@ index 9384380ca60..52f1c2ceed2 100644
 +  }
 +  if(heap_size >0){
 +    heap_size= heap_size *1024; //convert from KB to bytes
-+    enable_fixed_arena(heap_size,heap_start);
++    migration_size= migration_size *1024; //convert from KB to bytes
++    TFLITE_LOG(INFO) << "Enabled fixed arenas with size:" << heap_size << ", Start offset:" << heap_start << " and migration size:" << migration_size;
++    enable_fixed_arena(heap_size,heap_start,migration_size,verbose_arena);
 +  }
    TF_LITE_ENSURE_STATUS(LoadModel());
    TF_LITE_ENSURE_STATUS(InitInterpreter());
